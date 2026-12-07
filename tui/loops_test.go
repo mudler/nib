@@ -112,25 +112,35 @@ func TestDurationToCron(t *testing.T) {
 	cases := []struct {
 		d    time.Duration
 		want string
+		ok   bool
 	}{
-		{30 * time.Second, "*/30 * * * * *"}, // sub-minute → 6-field seconds expr
-		{5 * time.Second, "*/5 * * * * *"},
-		{1 * time.Second, "*/1 * * * * *"},
-		{5 * time.Minute, "*/5 * * * *"},
-		{1 * time.Hour, "0 */1 * * *"},
-		{90 * time.Minute, "0 * * * *"}, // ≥1h non-aligned → hourly (minute step can't exceed 59)
+		{30 * time.Second, "*/30 * * * * *", true}, // sub-minute → 6-field seconds expr
+		{5 * time.Second, "*/5 * * * * *", true},
+		{1 * time.Second, "*/1 * * * * *", true},
+		{5 * time.Minute, "*/5 * * * *", true},
+		{1 * time.Hour, "0 */1 * * *", true},
+		{2 * time.Hour, "0 */2 * * *", true},
+		{45 * time.Minute, "", false}, // */45 would mean minutes 0 and 45, not every 45m
+		{40 * time.Minute, "", false}, // same: a non-divisor minute step is not cron
+		{20 * time.Minute, "*/20 * * * *", true},
+		{90 * time.Minute, "", false}, // non-divisor hour step is not cron either
 	}
 	for _, c := range cases {
-		if got := durationToCron(c.d); got != c.want {
-			t.Fatalf("durationToCron(%s) = %q want %q", c.d, got, c.want)
+		got, ok := durationToCron(c.d)
+		if ok != c.ok || (c.ok && got != c.want) {
+			t.Fatalf("durationToCron(%s) = %q, %v; want %q, %v", c.d, got, ok, c.want, c.ok)
 		}
 	}
 }
 
 func TestDurationToCronParses(t *testing.T) {
 	for _, d := range []time.Duration{1 * time.Second, 5 * time.Second, 30 * time.Second, 5 * time.Minute, 1 * time.Hour, 90 * time.Minute} {
-		if _, err := loop.Parse(durationToCron(d)); err != nil {
-			t.Fatalf("durationToCron(%s)=%q failed to parse: %v", d, durationToCron(d), err)
+		expr, ok := durationToCron(d)
+		if !ok {
+			continue // interval jobs handle these directly
+		}
+		if _, err := loop.Parse(expr); err != nil {
+			t.Fatalf("durationToCron(%s)=%q failed to parse: %v", d, expr, err)
 		}
 	}
 }

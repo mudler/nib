@@ -92,7 +92,11 @@ func (m Model) armWait(req chat.WaitRequest) string {
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
-	j, err := m.loops.AddWait(durationToCron(interval), w, req.Then)
+	// wait_for intervals are always true intervals ("every N seconds/minutes
+	// after the previous check"), so register the job with an interval, not a
+	// cron expression: cron step fields only divide their field, so "*/40" in
+	// the minute field would check at wall-clock minutes 0 and 40 instead.
+	j, err := m.loops.AddWaitInterval("", interval, w, req.Then)
 	if err != nil {
 		return "wait_for rejected: " + err.Error()
 	}
