@@ -1,6 +1,11 @@
 package chat
 
-import "github.com/mudler/cogito"
+import (
+	"encoding/json"
+	"strconv"
+
+	"github.com/mudler/cogito"
+)
 
 // WakeupRequest asks the host to re-engage the agent after a delay — an
 // in-session reminder/cron the agent schedules for itself. In a self-paced
@@ -39,6 +44,17 @@ func (t *scheduleWakeupTool) Run(args map[string]any) (string, any, error) {
 		delay = int(v)
 	case int:
 		delay = v
+	case json.Number:
+		// cogito decodes tool arguments with json.Decoder.UseNumber, so
+		// numbers arrive as json.Number. Without this case the delay fell
+		// through to 0 and the clamp below turned every wake-up into 5s.
+		if n, err := v.Int64(); err == nil {
+			delay = int(n)
+		}
+	case string:
+		if n, err := strconv.Atoi(v); err == nil {
+			delay = n
+		}
 	}
 	prompt, _ := args["prompt"].(string)
 	if prompt == "" {

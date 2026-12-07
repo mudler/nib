@@ -1,6 +1,49 @@
 package chat
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// Reproducer for the "watcher fires 5s instead of the requested delay" bug:
+// cogito decodes tool arguments with json.Decoder.UseNumber, so a live
+// schedule_wakeup call delivers delay_seconds as json.Number, not float64.
+// The type switch used to miss it, the delay stayed 0, and the clamp turned
+// every wake-up into 5s — a 25-minute wait fired after 5 seconds.
+func TestScheduleWakeupAcceptsJsonNumber(t *testing.T) {
+	var got WakeupRequest
+	tool := &scheduleWakeupTool{schedule: func(r WakeupRequest) string {
+		got = r
+		return "ok"
+	}}
+
+	// The shape a live provider call produces: decode with UseNumber, as the
+	// tool loop does.
+	var args map[string]any
+	dec := json.NewDecoder(strings.NewReader(`{"delay_seconds":1500,"prompt":"check build","reason":"wait"}`))
+	dec.UseNumber()
+	if err := dec.Decode(&args); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := tool.Run(args); err != nil {
+		t.Fatal(err)
+	}
+	if got.DelaySeconds != 1500 {
+		t.Fatalf("json.Number delay: got %d, want 1500 (clamped to 5 means the type was missed)", got.DelaySeconds)
+	}
+
+	// json.Number directly, and a numeric string from a hand-rolled caller.
+	_, _, _ = tool.Run(map[string]any{"delay_seconds": json.Number("900"), "prompt": "x"})
+	if got.DelaySeconds != 900 {
+		t.Fatalf("json.Number: got %d, want 900", got.DelaySeconds)
+	}
+	_, _, _ = tool.Run(map[string]any{"delay_seconds": "60", "prompt": "x"})
+	if got.DelaySeconds != 60 {
+		t.Fatalf("string delay: got %d, want 60", got.DelaySeconds)
+	}
+}
+
 
 func TestScheduleWakeupClampsAndCalls(t *testing.T) {
 	var got WakeupRequest
