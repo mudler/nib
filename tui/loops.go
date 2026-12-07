@@ -14,25 +14,31 @@ import (
 // durationToCron maps a /loop interval to a cron expression. Sub-minute
 // intervals emit a 6-field (seconds) expression (e.g. 5s → "*/5 * * * * *"),
 // honoured to within the ~1s scheduler poll; hour-aligned intervals use the
-// hour field; other minute intervals use the minute field, falling back to
-// hourly when the minute step would exceed 59.
-func durationToCron(d time.Duration) string {
+// hour field; minute intervals that divide their field exactly use the minute
+// field. A step that does not divide the field ("*/40" in the minute field
+// means minutes 0 and 40 of every hour, NOT every 40 minutes) cannot be
+// expressed in cron and yields false — callers must use an interval-based
+// job instead of silently mis-scheduling.
+func durationToCron(d time.Duration) (string, bool) {
 	switch {
 	case d < time.Minute:
 		secs := int(d / time.Second)
 		if secs < 1 {
 			secs = 1
 		}
-		return fmt.Sprintf("*/%d * * * * *", secs)
+		return fmt.Sprintf("*/%d * * * * *", secs), true
 	case d%time.Hour == 0:
 		h := int(d / time.Hour)
-		return fmt.Sprintf("0 */%d * * *", h)
+		if 24%h == 0 {
+			return fmt.Sprintf("0 */%d * * *", h), true
+		}
+		return "", false
 	default:
 		m := int(d / time.Minute)
-		if m > 59 {
-			return "0 * * * *" // ≥1h non-aligned → hourly
+		if 60%m == 0 {
+			return fmt.Sprintf("*/%d * * * *", m), true
 		}
-		return fmt.Sprintf("*/%d * * * *", m)
+		return "", false
 	}
 }
 
@@ -108,9 +114,19 @@ func (m *Model) startLoop(a slash.Action) tea.Cmd {
 		return m.sendMessageDelivery(selfPacedPreamble(a.Payload)+first, chat.InputAutomatic)
 	}
 
-	// Fixed interval: register a (non-durable) cron job + run the first now.
-	expr := durationToCron(a.Interval)
-	j, err := m.loops.Add(expr, a.Payload, true, false, loop.MonitorConfig{})
+	// Fixed interval: register a (non-durable) job + run the first now.
+	// Intervals cron cannot express (not a divisor of the minute/hour field)
+	// fall back to an interval-scheduled job, fired every Interval after the
+	// previous fire rather than on misaligned wall-clock slots.
+	var (
+		j   loop.Job
+		err error
+	)
+	if expr, ok := durationToCron(a.Interval); ok {
+		j, err = m.loops.Add(expr, a.Payload, true, false, loop.MonitorConfig{})
+	} else {
+		j, err = m.loops.AddInterval(a.Interval, "", a.Payload, true, false, loop.MonitorConfig{})
+	}
 	if err != nil {
 		m.appendMessage(ChatMessage{Role: "error", Content: "loop: " + err.Error()})
 		m.updateViewport()

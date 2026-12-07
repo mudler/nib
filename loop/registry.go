@@ -42,6 +42,12 @@ type Job struct {
 	wait *watch.Waiter
 	// busy is true while a check is in flight (see BeginCheck).
 	busy bool
+	// Interval > 0 marks a job scheduled every Interval after its previous
+	// fire (or creation), not on wall-clock cron slots. Cron minute/hour steps
+	// cannot express arbitrary cadences ("*/40" in the minute field means
+	// minutes 0 and 40 of every hour), so intervals that do not divide the
+	// field use this instead. Not persisted.
+	Interval time.Duration `json:"interval,omitempty"`
 
 	sched Schedule  `json:"-"`
 	next  time.Time `json:"-"`
@@ -113,6 +119,64 @@ func (r *Registry) Add(expr, prompt string, recurring, durable bool, monitor Mon
 	r.jobs = append(r.jobs, j)
 	r.revision++
 	return j, nil
+}
+
+// AddInterval registers a job that fires every interval after the previous
+// fire (the first one interval after registration), regardless of wall-clock
+// slots. It exists because cron step fields cannot express every cadence: a
+// "*/40" step in the minute field means "minutes 0 and 40 of every hour", not
+// "every 40 minutes". interval must be >= 1s.
+func (r *Registry) AddInterval(interval time.Duration, expr, prompt string, recurring, durable bool, monitor MonitorConfig) (Job, error) {
+	if interval < time.Second {
+		return Job{}, fmt.Errorf("interval must be at least 1s")
+	}
+	if monitor.Script != "" && monitor.URL != "" {
+		return Job{}, fmt.Errorf("monitor: set at most one of script or url")
+	}
+	var sched Schedule
+	if expr != "" {
+		var err error
+		sched, err = Parse(expr)
+		if err != nil {
+			return Job{}, err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	now := r.now()
+	j := Job{
+		ID:                 fmt.Sprintf("loop-%d", r.seq),
+		Expr:               expr,
+		Prompt:             prompt,
+		Recurring:          recurring,
+		Durable:            durable,
+		Created:            now,
+		MonitorScript:      monitor.Script,
+		MonitorURL:         monitor.URL,
+		MonitorNotifyFirst: monitor.NotifyFirst,
+		Interval:           interval,
+		sched:              sched,
+		next:               now.Add(interval),
+	}
+	r.jobs = append(r.jobs, j)
+	r.revision++
+	return j, nil
+}
+
+// nextSlot returns the next fire time of j after t. Interval jobs (Interval >
+// 0) fire every Interval after the previous fire, independent of the wall
+// clock, so a cadence cron cannot express ("*/40" in the minute field means
+// minutes 0 and 40, not every 40 minutes) is honoured exactly. Cron jobs fall
+// back to the parsed schedule.
+func nextSlot(j Job, t time.Time) (time.Time, bool) {
+	if j.Interval > 0 {
+		return t.Add(j.Interval), true
+	}
+	if j.Expr == "" {
+		return time.Time{}, false
+	}
+	return j.sched.Next(t)
 }
 
 // SetMonitorState records the latest monitor output for the job with id and
@@ -202,7 +266,7 @@ func (r *Registry) Resume(id string) bool {
 			if r.jobs[i].Paused {
 				r.revision++
 				r.jobs[i].Paused = false
-				if next, ok := r.jobs[i].sched.Next(r.now()); ok {
+				if next, ok := nextSlot(r.jobs[i], r.now()); ok {
 					r.jobs[i].next = next
 				}
 			}
@@ -234,7 +298,7 @@ func (r *Registry) Due() []Job {
 			// A one-shot monitor or wait stays until it has something to
 			// report: Observe removes it then.
 			if j.Recurring || j.isCheck() {
-				if next, ok := j.sched.Next(now); ok {
+				if next, ok := nextSlot(j, now); ok {
 					j.next = next
 					kept = append(kept, j)
 				}

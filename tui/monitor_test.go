@@ -282,3 +282,65 @@ func TestWaitForRejectsBadPattern(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 }
+
+// wait_for checks must happen every IntervalSeconds after the previous check,
+// on any wall clock. See tui/repro_watcher_test.go for the full reproducer of
+// the DGX benchmark session report; this pins the same behaviour at the host
+// level: intervals that cron cannot express are armed as interval jobs, and
+// the cadence is exact.
+func TestWaitForChecksOnTrueIntervalCadence(t *testing.T) {
+	cadences := []int{13 * 60, 20 * 60, 40 * 60, 45 * 60}
+	for _, secs := range cadences {
+		secs := secs
+		t.Run(time.Duration(secs).String(), func(t *testing.T) {
+			m := newLoopTestModel()
+			m.ensureScheduleOwner()
+			start := time.Date(2026, 6, 6, 10, 7, 0, 0, time.Local)
+			clock := start
+			m.loops.SetClock(func() time.Time { return clock })
+			f := &fakeSource{}
+			f.out.Store("running")
+			m.runCheck = f.run
+
+			out := m.armWait(chat.WaitRequest{
+				Script: "x", Until: "match", Pattern: "done",
+				Then: "report", Timeout: 24 * time.Hour, IntervalSeconds: secs,
+			})
+			if !strings.Contains(out, "Armed ") {
+				t.Fatalf("arm: %q", out)
+			}
+
+			clock = start.Add(time.Duration(secs)*time.Second - time.Second)
+			if due := m.loops.Due(); len(due) != 0 {
+				t.Fatalf("checked early at %s", clock)
+			}
+			clock = start.Add(time.Duration(secs) * time.Second)
+			if due := m.loops.Due(); len(due) != 1 {
+				t.Fatalf("not checked at the interval: %v", due)
+			}
+			clock = start.Add(2 * time.Duration(secs) * time.Second)
+			if due := m.loops.Due(); len(due) != 1 {
+				t.Fatalf("second check not due: %v", due)
+			}
+		})
+	}
+}
+
+// durationToCron must not claim a cron form for cadences cron cannot express.
+func TestDurationToCronRejectsNonDivisors(t *testing.T) {
+	for _, c := range []struct {
+		d  time.Duration
+		ok bool
+	}{
+		{40 * time.Minute, false}, // "*/40" means :00 and :40 — not every 40m
+		{45 * time.Minute, false}, // "*/45" means :00 and :45 — not every 45m
+		{90 * time.Minute, false}, // not expressible in cron
+		{20 * time.Minute, true},
+		{2 * time.Hour, true},
+	} {
+		expr, ok := durationToCron(c.d)
+		if ok != c.ok {
+			t.Errorf("durationToCron(%s) ok = %v (%q), want %v", c.d, ok, expr, c.ok)
+		}
+	}
+}

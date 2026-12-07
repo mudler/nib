@@ -63,9 +63,26 @@ func oneLine(s string) string {
 // keeps failing, or the timeout passes. then is what to tell the model to do
 // next. A wait lives only in memory.
 func (r *Registry) AddWait(expr string, w watch.Wait, then string) (Job, error) {
-	sched, err := Parse(expr)
-	if err != nil {
-		return Job{}, err
+	return r.AddWaitInterval(expr, 0, w, then)
+}
+
+// AddWaitInterval is AddWait with an explicit check interval. interval > 0
+// schedules checks every interval after the previous fire, independent of the
+// wall clock, so cadences cron cannot express are honoured exactly: a "*/40"
+// step in the minute field means "minutes 0 and 40 of every hour", not "every
+// 40 minutes", so durations that do not divide their field must use an
+// interval instead. interval <= 0 falls back to the cron expression.
+func (r *Registry) AddWaitInterval(expr string, interval time.Duration, w watch.Wait, then string) (Job, error) {
+	var sched Schedule
+	if expr != "" {
+		var err error
+		sched, err = Parse(expr)
+		if err != nil {
+			return Job{}, err
+		}
+	}
+	if interval <= 0 && expr == "" {
+		return Job{}, fmt.Errorf("a wait needs an interval or a cron expression")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -74,9 +91,9 @@ func (r *Registry) AddWait(expr string, w watch.Wait, then string) (Job, error) 
 	if err != nil {
 		return Job{}, err
 	}
-	next, ok := sched.Next(now)
+	next, ok := nextSlot(Job{Interval: interval, Expr: expr, sched: sched}, now)
 	if !ok {
-		return Job{}, fmt.Errorf("cron %q never fires", expr)
+		return Job{}, fmt.Errorf("wait never fires")
 	}
 	r.seq++
 	j := Job{
@@ -85,6 +102,7 @@ func (r *Registry) AddWait(expr string, w watch.Wait, then string) (Job, error) 
 		Prompt:    then,
 		Recurring: true,
 		Created:   now,
+		Interval:  interval,
 		sched:     sched,
 		next:      next,
 		wait:      wt,
