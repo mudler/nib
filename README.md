@@ -821,7 +821,8 @@ client version; it does not establish account access.
 
 The ChatGPT subscription picker adds conservative suggestions from the bundled
 catalog when the live list omits them: `gpt-6-astra`, `gpt-6.1-sol`,
-`gpt-6-luna`, `gpt-6.2-sol`, and `gpt-6.2-astra`. These are distinct model IDs.
+`gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.3-astra`. These are
+distinct model IDs.
 These suggestions apply only to the official ChatGPT route. A model explicitly
 hidden by the backend stays hidden. The picker and `/models` label the combined
 list as unverified suggestions. You can also type an exact ID outside this list;
