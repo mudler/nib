@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mudler/nib/types"
 )
@@ -12,10 +13,10 @@ import (
 // field is zero. They are kept here rather than in types/config.go because
 // they are the mcp package's policy, not the config struct's.
 const (
-	defaultBudget       = 16 * 1024 // ~4K tokens
-	defaultHeadBudget   = 4 * 1024
-	defaultMaxLineLen   = 2000
-	defaultSpillThreshold = 64 * 1024
+	defaultBudget         = 16 * 1024 // ~4K tokens
+	defaultHeadBudget     = 4 * 1024
+	defaultMaxLineLen     = 2000
+	defaultSpillThreshold = 1
 )
 
 // ansiRe matches CSI sequences, OSC sequences, and a few common single-char
@@ -35,15 +36,15 @@ const truncationWarning = "⚠ Output was %s (%d bytes) — truncated to the fir
 
 // artifactSpillNotice is appended when the full output has been saved as an
 // artifact. It tells the model how to page through the full output.
-const artifactSpillNotice = "\n📦 Full output saved as %s — use the read tool with this path to page through it (with offset/limit)."
+const artifactSpillNotice = "\n📦 Full output saved as %s — use spill_read with this uri and optional offset, limit or pattern."
 
 // OutputLimits is the resolved tool-output limits policy. Zero values are
 // replaced with defaults by ResolveOutputLimits.
 type OutputLimits struct {
-	Disabled              bool
-	Budget                int
-	HeadBudget            int
-	MaxLineLength         int
+	Disabled               bool
+	Budget                 int
+	HeadBudget             int
+	MaxLineLength          int
 	ArtifactSpillThreshold int
 }
 
@@ -57,10 +58,10 @@ func ResolveOutputLimits(cfg types.ToolOutputLimitsConfig) OutputLimits {
 		MaxLineLength:          cfg.MaxLineLength,
 		ArtifactSpillThreshold: cfg.ArtifactSpillThreshold,
 	}
-	if l.Budget == 0 {
+	if l.Budget <= 0 {
 		l.Budget = defaultBudget
 	}
-	if l.HeadBudget == 0 {
+	if l.HeadBudget <= 0 {
 		l.HeadBudget = defaultHeadBudget
 	}
 	if l.MaxLineLength == 0 {
@@ -79,53 +80,58 @@ func ResolveOutputLimits(cfg types.ToolOutputLimitsConfig) OutputLimits {
 	return l
 }
 
-// LimitOutput applies the full output-limiting pipeline to s:
-//  1. Strip ANSI escape codes
-//  2. Collapse runs of repeated lines
-//  3. Truncate lines longer than MaxLineLength
-//  4. If the result fits the budget, return it as-is
-//  5. If it exceeds the budget, keep head+tail and prepend a warning
-//  6. If it exceeds the spill threshold, save the full output as an
-//     artifact and append a recovery notice
-//
-// toolName is the name of the calling tool ("bash", "read", etc.), used
-// only for artifact metadata. store may be nil, in which case no artifact
-// is saved (the output is still truncated).
+// LimitOutput keeps the original bytes available before any lossy formatting.
 func LimitOutput(s, toolName string, limits OutputLimits, store *ArtifactStore) string {
+	return LimitResult(s, s, toolName, limits, store)
+}
+
+// LimitResult applies output limits to a tool-specific preview and spills
+// the complete result, including anything omitted by the tool itself.
+func LimitResult(s, full, toolName string, limits OutputLimits, store *ArtifactStore) string {
 	if limits.Disabled {
 		return s
 	}
 
+	alreadyCapped := s != full
 	s = ansiRe.ReplaceAllString(s, "")
+	clean := s
 	s = collapseRepeats(s)
 	s = truncateLongLines(s, limits.MaxLineLength)
 
 	if len(s) <= limits.Budget {
-		return s
+		if !alreadyCapped && s == clean {
+			return s
+		}
+		return s + spillNotice(full, toolName, limits, store)
 	}
 
 	total := len(s)
-	tailBudget := limits.Budget - limits.HeadBudget
-	if tailBudget < 0 {
-		tailBudget = 0
+	headBudget := min(max(0, limits.HeadBudget), max(0, limits.Budget))
+	tailBudget := max(0, limits.Budget-headBudget)
+	for headBudget > 0 && !utf8.RuneStart(s[headBudget]) {
+		headBudget--
 	}
-	head := s[:limits.HeadBudget]
+	for tailBudget > 0 && !utf8.RuneStart(s[total-tailBudget]) {
+		tailBudget--
+	}
+	head := s[:headBudget]
 	tail := s[total-tailBudget:]
-	elided := total - limits.HeadBudget - tailBudget
-
-	out := fmt.Sprintf(truncationWarning+"\n… %d bytes elided\n%s\n… … …\n%s",
-		humanBytes(total), total,
-		humanBytes(limits.HeadBudget), humanBytes(tailBudget),
-		elided, head, tail)
-
-	// Artifact spill: save the full output if it exceeds the threshold and
-	// a store is available.
-	if limits.ArtifactSpillThreshold > 0 && total >= limits.ArtifactSpillThreshold && store != nil {
-		uri := store.Save(toolName, s)
-		out += fmt.Sprintf(artifactSpillNotice, uri)
+	elided := total - headBudget - tailBudget
+	notice := spillNotice(full, toolName, limits, store)
+	warning := truncationWarning
+	if notice != "" {
+		warning = "⚠ Output was %s (%d bytes) — truncated to the first %s and last %s."
 	}
+	return fmt.Sprintf(warning+"\n… %d bytes elided\n%s\n… … …\n%s%s",
+		humanBytes(total), total, humanBytes(headBudget), humanBytes(tailBudget),
+		elided, head, tail, notice)
+}
 
-	return out
+func spillNotice(full, tool string, limits OutputLimits, store *ArtifactStore) string {
+	if store == nil || limits.Disabled || limits.ArtifactSpillThreshold <= 0 || len(full) < limits.ArtifactSpillThreshold {
+		return ""
+	}
+	return fmt.Sprintf(artifactSpillNotice, store.Save(tool, full))
 }
 
 // truncateLongLines truncates each line to maxLen characters. Lines that are
@@ -150,8 +156,8 @@ func truncateLongLines(s string, maxLen int) string {
 // with existing tests.
 func compressOutput(s string) string {
 	return LimitOutput(s, "bash", OutputLimits{
-		Budget:     defaultBudget,
-		HeadBudget: defaultHeadBudget,
+		Budget:        defaultBudget,
+		HeadBudget:    defaultHeadBudget,
 		MaxLineLength: defaultMaxLineLen,
 		// No artifact spill in the legacy path.
 		ArtifactSpillThreshold: 0,

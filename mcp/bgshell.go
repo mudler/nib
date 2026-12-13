@@ -54,6 +54,7 @@ type lockedBuffer struct {
 	mu      sync.Mutex
 	buf     bytes.Buffer
 	dropped int // bytes discarded from the front
+	spill   spillStream
 
 	// onWrite, when set before the first write, is called after each write,
 	// outside mu. A job uses it to track when it last produced output.
@@ -64,7 +65,7 @@ func (w *lockedBuffer) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	w.buf.Write(p)
 	if excess := w.buf.Len() - bgMaxOutput; excess > 0 {
-		w.buf.Next(excess)
+		w.spill.write(w.buf.Next(excess))
 		w.dropped += excess
 	}
 	w.mu.Unlock()
@@ -82,6 +83,21 @@ func (w *lockedBuffer) String() string {
 		s = "…[earlier output truncated]\n" + s
 	}
 	return s
+}
+
+// output seals any evicted prefix together with the retained tail. On
+// detach, subsequent writes use the background job's normal rolling window.
+func (w *lockedBuffer) output(l OutputLimits, store *ArtifactStore) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.dropped == 0 {
+		w.spill.store = nil
+		return LimitOutput(w.buf.String(), "bash", l, store)
+	}
+	w.spill.write(w.buf.Bytes())
+	notice := w.spill.finish("bash", l)
+	w.spill.store = nil
+	return "…[earlier output truncated]\n" + LimitOutput(w.buf.String(), "bash", l, nil) + notice
 }
 
 // page returns up to limit bytes of the output starting at the absolute byte
@@ -173,8 +189,8 @@ func (j *bgJob) toOutput(script string, limits *OutputLimitsPolicy, artifacts *A
 	l := limits.Resolved()
 	return executeCommandOutput{
 		Script:   script,
-		Stdout:   LimitOutput(j.stdout.String(), "bash", l, artifacts),
-		Stderr:   LimitOutput(j.stderr.String(), "bash", l, artifacts),
+		Stdout:   j.stdout.output(l, artifacts),
+		Stderr:   j.stderr.output(l, artifacts),
 		ExitCode: code,
 		Success:  code == 0 && errMsg == "",
 		Error:    errMsg,
@@ -245,6 +261,10 @@ func newBgJobManagerInDir(dir string) *bgJobManager {
 // foreground is true the job carries a detach channel so it can be backgrounded
 // mid-run. It returns immediately; the caller decides whether to wait.
 func (m *bgJobManager) launch(parent context.Context, script string, foreground bool) *bgJob {
+	return m.launchWithStore(parent, script, foreground, nil)
+}
+
+func (m *bgJobManager) launchWithStore(parent context.Context, script string, foreground bool, store *ArtifactStore) *bgJob {
 	m.mu.Lock()
 	m.seq++
 	id := "bg-" + strconv.Itoa(m.seq)
@@ -253,6 +273,8 @@ func (m *bgJobManager) launch(parent context.Context, script string, foreground 
 
 	ctx, cancel := context.WithCancel(parent)
 	j := &bgJob{id: id, script: script, cancel: cancel, started: time.Now(), doneCh: make(chan struct{})}
+	j.stdout.spill.store = store
+	j.stderr.spill.store = store
 	j.touch(j.started)
 	j.stdout.onWrite = func() { j.touch(time.Now()) }
 	j.stderr.onWrite = j.stdout.onWrite

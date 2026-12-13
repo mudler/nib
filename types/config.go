@@ -151,7 +151,7 @@ type ToolOutputLimitsConfig struct {
 	// saved as a session artifact. Output between Budget and this threshold
 	// is truncated inline; output above it is spilled to disk and the model
 	// gets a head+tail slice plus an artifact://N reference to page through.
-	// 0 means the default (64 KB). Set to -1 to disable artifact spill
+	// 0 means any capped output. Set to -1 to disable artifact spill
 	// (output is truncated but never saved).
 	ArtifactSpillThreshold int `yaml:"artifact_spill_threshold"`
 }

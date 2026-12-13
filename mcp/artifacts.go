@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,15 +14,16 @@ import (
 // ArtifactStore is a session-scoped store for tool output that was too large
 // to return inline. When a tool result exceeds the spill threshold, the full
 // output is saved here and the model gets a head+tail slice plus an
-// artifact://N reference it can page through with the read tool.
-//
-// Artifacts are in-memory and do not survive a session restart. They are
-// addressed by a monotonically increasing ID: artifact://1, artifact://2, etc.
-// The ID is assigned at save time and never reused.
+// artifact://N reference. Files live in a private directory until Close or
+// Replace. Snapshot and Restore keep recorded sessions portable.
 type ArtifactStore struct {
 	nextID atomic.Int64
 	mu     sync.RWMutex
 	items  map[int64]*Artifact
+	files  map[int64]string
+	root   string
+	dir    string
+	closed bool
 }
 
 // Artifact is one piece of spilled tool output.
@@ -34,36 +36,97 @@ type Artifact struct {
 
 // NewArtifactStore creates an empty artifact store.
 func NewArtifactStore() *ArtifactStore {
-	s := &ArtifactStore{items: make(map[int64]*Artifact)}
+	return NewArtifactStoreIn("")
+}
+
+// NewArtifactStoreIn keeps private spill files under the session root.
+// An empty root uses the system temporary directory.
+func NewArtifactStoreIn(root string) *ArtifactStore {
+	s := &ArtifactStore{root: root, items: make(map[int64]*Artifact), files: make(map[int64]string)}
 	s.nextID.Store(0)
 	return s
 }
 
 // Save stores content as a new artifact and returns its artifact:// URI.
 func (s *ArtifactStore) Save(tool, content string) string {
-	id := s.nextID.Add(1)
 	s.mu.Lock()
-	s.items[id] = &Artifact{
-		ID:        id,
-		Tool:      tool,
-		CreatedAt: time.Now(),
-		Content:   content,
-	}
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	id := s.nextID.Add(1)
+	s.put(Artifact{ID: id, Tool: tool, CreatedAt: time.Now(), Content: content})
 	return ArtifactURI(id)
+}
+
+// put runs under the write lock. Keep the original in memory on a disk
+// error so an advertised URI is still readable.
+func (s *ArtifactStore) put(a Artifact) {
+	if path := s.files[a.ID]; path != "" {
+		_ = os.Remove(path)
+		delete(s.files, a.ID)
+	}
+	if f, err := s.create(); err == nil {
+		_, writeErr := f.WriteString(a.Content)
+		closeErr := f.Close()
+		if writeErr == nil && closeErr == nil {
+			s.files[a.ID] = f.Name()
+			a.Content = ""
+		} else {
+			_ = os.Remove(f.Name())
+		}
+	}
+	s.items[a.ID] = &a
+}
+
+func (s *ArtifactStore) create() (*os.File, error) {
+	if s.closed {
+		return nil, os.ErrClosed
+	}
+	if s.dir == "" {
+		if s.root != "" {
+			if err := os.MkdirAll(s.root, 0700); err != nil {
+				return nil, err
+			}
+		}
+		dir, err := os.MkdirTemp(s.root, "nib-artifacts-*")
+		if err != nil {
+			return nil, err
+		}
+		s.dir = dir
+	}
+	return os.CreateTemp(s.dir, "output-*")
+}
+
+// Close removes the store's private files. Call after the last snapshot.
+func (s *ArtifactStore) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	clear(s.items)
+	clear(s.files)
+	return os.RemoveAll(s.dir)
+}
+
+// load runs under a read lock. Paths come only from create, never tool input.
+func (s *ArtifactStore) load(id int64) *Artifact {
+	a := s.items[id]
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	if path := s.files[id]; path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		cp.Content = string(b)
+	}
+	return &cp
 }
 
 // Get retrieves an artifact by ID. Returns nil if not found.
 func (s *ArtifactStore) Get(id int64) *Artifact {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	// Return a copy so callers can't mutate the stored artifact.
-	a := s.items[id]
-	if a == nil {
-		return nil
-	}
-	cp := *a
-	return &cp
+	return s.load(id)
 }
 
 // Snapshot returns a copy of every stored artifact, ordered by ID. A recorded
@@ -72,8 +135,10 @@ func (s *ArtifactStore) Snapshot() []Artifact {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]Artifact, 0, len(s.items))
-	for _, a := range s.items {
-		out = append(out, *a)
+	for id := range s.items {
+		if a := s.load(id); a != nil {
+			out = append(out, *a)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -86,12 +151,15 @@ func (s *ArtifactStore) Snapshot() []Artifact {
 func (s *ArtifactStore) Restore(items []Artifact) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.restore(items)
+}
+
+func (s *ArtifactStore) restore(items []Artifact) {
 	for _, a := range items {
 		if a.ID < 1 {
 			continue
 		}
-		cp := a
-		s.items[a.ID] = &cp
+		s.put(a)
 		for {
 			cur := s.nextID.Load()
 			if cur >= a.ID || s.nextID.CompareAndSwap(cur, a.ID) {
@@ -107,9 +175,12 @@ func (s *ArtifactStore) Restore(items []Artifact) {
 // a URI handed out before the replace never names a different artifact.
 func (s *ArtifactStore) Replace(items []Artifact) {
 	s.mu.Lock()
-	s.items = make(map[int64]*Artifact, len(items))
-	s.mu.Unlock()
-	s.Restore(items)
+	defer s.mu.Unlock()
+	_ = os.RemoveAll(s.dir)
+	s.dir = ""
+	clear(s.files)
+	clear(s.items)
+	s.restore(items)
 }
 
 // Count returns the number of stored artifacts.
@@ -158,7 +229,11 @@ func (s *ArtifactStore) Search(pattern string) ([]SearchResult, error) {
 		if len(results) >= 50 {
 			break
 		}
-		content := s.items[id].Content
+		a := s.load(id)
+		if a == nil {
+			continue
+		}
+		content := a.Content
 		lines := strings.Split(content, "\n")
 		for idx, line := range lines {
 			if len(results) >= 50 {

@@ -472,7 +472,7 @@ func withDefaults(cfg types.Config) types.Config {
 			Budget:                 16 * 1024,
 			HeadBudget:             4 * 1024,
 			MaxLineLength:          2000,
-			ArtifactSpillThreshold: 64 * 1024,
+			ArtifactSpillThreshold: 1,
 		}
 	}
 	return cfg

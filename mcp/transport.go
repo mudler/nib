@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"github.com/mudler/nib/plugin"
 
 	"github.com/mudler/nib/types"
 
@@ -23,7 +26,8 @@ func StartTransports(ctx context.Context, cfg types.Config, shellJobs *ShellJobs
 		limits = NewOutputLimitsPolicy(cfg.ToolOutputLimits)
 	}
 	if artifacts == nil {
-		artifacts = NewArtifactStore()
+		artifacts = NewArtifactStoreIn(filepath.Join(plugin.BaseDirIn(cfg.BaseDir), "sessions"))
+		context.AfterFunc(ctx, func() { _ = artifacts.Close() })
 	}
 	// Set MCP servers
 	bashMCPServerTransport, bashMCPServerClient := mcp.NewInMemoryTransports()

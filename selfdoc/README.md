@@ -841,6 +841,27 @@ hints are not an account-access check. Custom API-key Vertex endpoints return
 an unsupported-listing diagnostic instead of vendor suggestions. Catalog metadata and discovery
 visibility do not guarantee that a model can run for your account.
 
+### Recovering capped tool output
+
+When nib shortens a tool result, it includes an `artifact://N` reference.
+Use `spill_read` with that URI to inspect the full result without rerunning
+the command. For example, `{"uri":"artifact://1","pattern":"error","limit":1024}`
+returns up to 1024 bytes starting at the first case-insensitive regular
+expression match. Pass the returned `offset` in bytes to continue. Pages
+default to 16 KiB, also the maximum.
+
+This covers foreground shell output, file reads, grep matches beyond the
+first 50, source indexes and repository maps. The map contains only files
+within the scan limits. Background jobs still use a rolling buffer.
+Hosts with a built-in tool allowlist can enable `spill_read` to cap and
+recover plain text from host tools. A host must pass nib the complete text
+for nib to save it.
+
+Spill files are private to the session and removed when its store closes.
+Recorded sessions include the full results, so treat them as sensitive.
+Set `tool_output_limits.artifact_spill_threshold` to a positive minimum
+size in bytes or `-1` to turn off spills. The default saves any capped result.
+
 ### Sessions: `/resume` and `nib cleanup`
 
 nib records each conversation in `~/.config/nib/sessions/` at the end of every
