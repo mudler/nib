@@ -165,6 +165,7 @@ type Session struct {
 	schemaCostsMu     sync.Mutex
 
 	agentManager       *cogito.AgentManager
+	agentWorktrees     agentWorktrees
 	agentDefs          []cogito.AgentDefinition
 	agentModels        map[string]bool // models configured per agent type (for the LLM-model guard)
 	endpointModels     []string        // models the endpoint advertises (lazy-fetched on first spawn_agent)
@@ -1165,6 +1166,7 @@ func (s *Session) emitAgentEventTo(a *cogito.AgentState, emit func(AgentEvent)) 
 	s.background.childActivity(a.ID, a.Status == cogito.AgentStatusRunning, a.Background)
 	ev := AgentEvent{
 		ID:         a.ID,
+		Worktree:   s.agentWorktrees.get(a.ID).root,
 		Type:       a.Type,
 		Task:       a.Task,
 		Status:     AgentStatus(a.Status),
@@ -2598,6 +2600,15 @@ func (s *Session) SendMessageWithDelivery(text string, delivery InputDelivery, p
 			// Capture sub-agent activity so the agent_logs tool can surface what
 			// a backgrounded sub-agent is doing.
 			if state.AgentID != "" {
+				if !s.hostNames[tool.Name] && !s.isExternalResultTool(tool.Name) {
+					tree := s.agentWorktrees.get(state.AgentID)
+					if tree.dir != "" {
+						if tool.Arguments == nil {
+							tool.Arguments = make(map[string]any)
+						}
+						tree.resolve(tool.Name, tool.Arguments)
+					}
+				}
 				s.agentLogs.recordCall(state.AgentID, tool)
 			}
 			args, err := json.Marshal(tool.Arguments)
@@ -2756,6 +2767,18 @@ func (s *Session) SendMessageWithDelivery(text string, delivery InputDelivery, p
 			}
 		}),
 		cogito.WithAgentSpawnCallback(func(a *cogito.AgentState) {
+			tree, err := s.agentWorktrees.add(s.ctx, a.ID, s.workingDir)
+			var notice string
+			if err != nil {
+				notice = fmt.Sprintf("Agent %s shares the parent working directory (%v). Coordinate edits.", a.ID, err)
+			} else {
+				notice = fmt.Sprintf("Agent %s has a detached Git worktree at %q, based on %s. Its working directory is %q. Use relative paths and report changes for integration.", a.ID, tree.root, tree.base, tree.dir)
+			}
+			_ = s.agentManager.Inject(a.ID, notice)
+			s.Inject(notice)
+			if s.callbacks.OnStatus != nil {
+				s.callbacks.OnStatus(notice)
+			}
 			if a.Background {
 				if s.background.startBackground(backgroundAgent, a.ID) && s.goalSupervisor != nil {
 					s.goalSupervisor.backgroundEvent()
@@ -3642,6 +3665,7 @@ func (s *Session) Close() error {
 	if s.lspManager != nil {
 		_ = s.lspManager.Close()
 	}
+	s.agentWorktrees.close((s.agentManager == nil || !s.agentManager.HasRunning()) && !s.shellJobs.HasRunning())
 	// The durable half of the exit summary. In tmux-widget mode the pane
 	// vanishes before anyone can read the printed line, and a benchmark harness
 	// wants to parse this rather than scrape a terminal.
