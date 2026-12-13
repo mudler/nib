@@ -41,3 +41,26 @@ func hostToolNames(ctx context.Context, sess *mcp.ClientSession) []string {
 		cursor = res.NextCursor
 	}
 }
+
+// limitHostResults runs only on the embedding host's client. Apply the
+// budget to raw text before Cogito appends it to the conversation. Preserve
+// structured results and media, whose schemas the host controls.
+func (s *Session) limitHostResults(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, req)
+		out, ok := result.(*mcp.CallToolResult)
+		if err != nil || !ok || out == nil || out.StructuredContent != nil {
+			return result, err
+		}
+		params, ok := req.GetParams().(*mcp.CallToolParams)
+		if !ok {
+			return result, err
+		}
+		for _, part := range out.Content {
+			if text, ok := part.(*mcp.TextContent); ok {
+				text.Text = s.limitResult(text.Text, text.Text, params.Name)
+			}
+		}
+		return result, err
+	}
+}

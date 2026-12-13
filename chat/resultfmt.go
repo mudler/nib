@@ -90,6 +90,9 @@ func fmtGrepResult(v any) string {
 			rows = append(rows, row)
 		}
 	}
+	if notice, ok := m["spill"].(string); ok && notice != "" {
+		rows = append(rows, strings.TrimSpace(notice))
+	}
 	if len(rows) == 0 {
 		return ""
 	}

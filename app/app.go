@@ -476,7 +476,8 @@ func runCtx(ctx context.Context, o Options) int {
 	// updates the policy at runtime; the artifact store collects spilled tool
 	// output the model can page through via artifact://N references.
 	outputLimits := mcp.NewOutputLimitsPolicy(cfg.ToolOutputLimits)
-	artifacts := mcp.NewArtifactStore()
+	artifacts := mcp.NewArtifactStoreIn(filepath.Join(plugin.BaseDirIn(cfg.BaseDir), "sessions"))
+	defer artifacts.Close()
 
 	transports, err := mcp.StartTransports(ctx, cfg, shellJobs, outputLimits, artifacts)
 	if err != nil {

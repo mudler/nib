@@ -334,6 +334,10 @@ func (s *mapScan) walk(rel string, patterns []gitignore.Pattern, depth int) {
 }
 
 func renderRepoMapWith(parent context.Context, root string, budget int, factory func(context.Context) repoMapWorker, limits repoMapLimits) (string, error) {
+	return renderSessionMap(parent, root, budget, factory, limits, nil)
+}
+
+func renderSessionMap(parent context.Context, root string, budget int, factory func(context.Context) repoMapWorker, limits repoMapLimits, session *Session) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, limits.duration)
 	defer cancel()
 	root, err := filepath.Abs(root)
@@ -375,10 +379,10 @@ func renderRepoMapWith(parent context.Context, root string, budget int, factory 
 		}
 		return a.path < b.path
 	})
-	return s.render(budget * 4), nil
+	return s.render(budget*4, session), nil
 }
 
-func (s *mapScan) render(bytes int) string {
+func (s *mapScan) render(bytes int, session *Session) string {
 	blocks := make([]string, len(s.entries))
 	for i, e := range s.entries {
 		blocks[i] = renderRepoMapFile(e)
@@ -411,6 +415,16 @@ func (s *mapScan) render(bytes int) string {
 		used += extra
 		shown++
 	}
+	finish := func(preview string) string {
+		if session == nil {
+			return preview
+		}
+		full := preview
+		if shown < len(blocks) {
+			full = strings.Join(blocks, "\n") + footer(len(blocks))
+		}
+		return session.limitResult(preview, full, "repo_map")
+	}
 	tail := footer(shown)
 	if len(tail) > bytes {
 		reason := s.reason
@@ -421,7 +435,7 @@ func (s *mapScan) render(bytes int) string {
 		if len(tail) > bytes {
 			tail = tail[:bytes]
 		}
-		return tail
+		return finish(tail)
 	}
-	return strings.Join(blocks[:shown], "\n") + tail
+	return finish(strings.Join(blocks[:shown], "\n") + tail)
 }

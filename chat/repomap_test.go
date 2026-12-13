@@ -115,7 +115,7 @@ func Skipped() {}
 }
 
 func TestRepoMapToolDefinition(t *testing.T) {
-	def := repoMapToolDefinition("/work", func(p string) string { return p })
+	def := repoMapToolDefinition(nil, "/work", func(p string) string { return p })
 	name := def.Tool().Function.Name
 	if name != "repo_map" {
 		t.Fatalf("expected tool name \"repo_map\", got %q", name)

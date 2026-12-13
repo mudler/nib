@@ -12,6 +12,7 @@ type indexArgs struct {
 }
 
 type indexTool struct {
+	session     *Session
 	resolvePath func(string) string
 }
 
@@ -20,15 +21,18 @@ func (t *indexTool) Run(args map[string]any) (string, any, error) {
 	if path == "" {
 		return "index error: 'path' is required", nil, nil
 	}
-	out, err := codeindex.Index(t.resolvePath(path))
+	out, full, err := codeindex.Outlines(t.resolvePath(path))
 	if err != nil {
 		return "index failed: " + err.Error(), nil, nil
+	}
+	if t.session != nil {
+		out = t.session.limitResult(out, full, "index")
 	}
 	return out, nil, nil
 }
 
-func indexToolDefinition(resolvePath func(string) string) cogito.ToolDefinitionInterface {
-	return cogito.NewToolDefinition[map[string]any](&indexTool{resolvePath: resolvePath}, indexArgs{},
+func indexToolDefinition(session *Session, resolvePath func(string) string) cogito.ToolDefinitionInterface {
+	return cogito.NewToolDefinition[map[string]any](&indexTool{session: session, resolvePath: resolvePath}, indexArgs{},
 		"index",
 		"Return a compact outline of a source file: imports, type definitions, function signatures, "+
 			"and structure, each with its line range in []. It costs a fraction of reading the full file.\n\n"+

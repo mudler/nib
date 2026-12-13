@@ -57,7 +57,11 @@ func makeBashTool(srvCtx context.Context, mgr *bgJobManager, limits *OutputLimit
 		// Parent the job on srvCtx, not callCtx: a backgrounded command must
 		// survive this handler returning. Foreground cancellation (Ctrl+C) is
 		// still honored via the callCtx.Done() case below.
-		j := mgr.launch(srvCtx, input.Script, true)
+		store := artifacts
+		if l := limits.Resolved(); l.Disabled || l.ArtifactSpillThreshold <= 0 {
+			store = nil
+		}
+		j := mgr.launchWithStore(srvCtx, input.Script, true, store)
 
 		timer := time.NewTimer(time.Duration(timeout) * time.Second)
 		defer timer.Stop()

@@ -320,7 +320,8 @@ type Session struct {
 	// artifacts is the session-scoped store for spilled tool output. When a
 	// tool result exceeds the spill threshold, the full output is saved here
 	// and the model gets a head+tail slice plus an artifact://N reference.
-	artifacts *wizmcp.ArtifactStore
+	artifacts     *wizmcp.ArtifactStore
+	ownsArtifacts bool
 	// resumed is whether the session was seeded from a recorded one, which
 	// tells UseArtifactStore to replace the shared store's contents.
 	resumed bool
@@ -594,12 +595,17 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "aish", Version: "v1.0.0"}, nil)
 	clients := []*mcp.ClientSession{}
+	hostClient := mcp.NewClient(&mcp.Implementation{Name: "nib-host", Version: "v1.0.0"}, nil)
 	hostClients := map[*mcp.ClientSession]bool{}
 	hostNames := map[string]bool{}
 
 	for _, transport := range transports {
 		_, isHost := transport.(hostTransport)
-		session, err := client.Connect(ctx, transport, nil)
+		connector := client
+		if isHost {
+			connector = hostClient
+		}
+		session, err := connector.Connect(ctx, transport, nil)
 		if err != nil {
 			// A single MCP server that fails to start (e.g. a plugin whose
 			// binary isn't on PATH) must not prevent the whole session from
@@ -635,7 +641,8 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 		compaction:           cfg.Compaction,
 		pruning:              cfg.ToolOutputPruning,
 		outputLimits:         cfg.ToolOutputLimits,
-		artifacts:            wizmcp.NewArtifactStore(),
+		artifacts:            wizmcp.NewArtifactStoreIn(filepath.Join(plugin.BaseDirIn(cfg.BaseDir), "sessions")),
+		ownsArtifacts:        true,
 		allowedTools:         make(map[string]bool),
 		toolAllow:            make(map[string]bool),
 		allowedBashPrefixes:  make(map[string]bool),
@@ -754,6 +761,9 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 	}
 	for _, name := range cfg.BuiltinTools {
 		s.toolAllow[name] = true
+	}
+	if s.toolEnabled("spill_read") {
+		hostClient.AddSendingMiddleware(s.limitHostResults)
 	}
 	s.cls.Store(smallClassifier)
 	if err := validateAutoApprove(cfg.AutoApprove); err != nil {
@@ -1503,6 +1513,10 @@ func (s *Session) UseArtifactStore(st *wizmcp.ArtifactStore) {
 	if s.resumed {
 		st.Replace(s.artifacts.Snapshot())
 	}
+	if s.ownsArtifacts {
+		_ = s.artifacts.Close()
+	}
+	s.ownsArtifacts = false
 	s.artifacts = st
 }
 
@@ -2340,17 +2354,21 @@ func (s *Session) toolOptions(turnCtx context.Context, goal, mainModel string) [
 		opts = append(opts, s.withTool(todoWriteToolDefinition(s.todoList)))
 	}
 
+	if s.toolEnabled("spill_read") {
+		opts = append(opts, s.withTool(spillReadToolDefinition(s.artifacts)))
+	}
+
 	// Wire the tree-sitter index tool so the assistant can skeletonize source
 	// files — a compact structural overview before deciding what to read.
 	if s.toolEnabled("index") {
-		opts = append(opts, s.withTool(indexToolDefinition(
+		opts = append(opts, s.withTool(indexToolDefinition(s,
 			func(p string) string { return resolveWorkspacePath(s.workingDir, p) })))
 	}
 
 	// Wire the repo_map tool so the assistant can get a bird's-eye overview of
 	// the whole codebase in one token-budgeted call.
 	if s.toolEnabled("repo_map") {
-		opts = append(opts, s.withTool(repoMapToolDefinition(
+		opts = append(opts, s.withTool(repoMapToolDefinition(s,
 			s.workingDir,
 			func(p string) string { return resolveWorkspacePath(s.workingDir, p) },
 		)))
@@ -3605,6 +3623,9 @@ func (s *Session) applyPendingReload() {
 
 // Close closes the session and cleans up resources
 func (s *Session) Close() error {
+	if s.ownsArtifacts {
+		defer s.artifacts.Close()
+	}
 	if s.background != nil {
 		s.background.close()
 	}
@@ -3820,7 +3841,7 @@ func (s *Session) ToolCount() int {
 		"cron", "cron_list", "cron_delete", "cron_pause", "cron_resume", "cron_trigger",
 		"wait_for", "wait_agents",
 		"read_image", "transcribe_audio", "read_video",
-		"memory", "index", "repo_map", "tree", "lsp", "todo_write",
+		"memory", "spill_read", "index", "repo_map", "tree", "lsp", "todo_write",
 	}
 	for _, name := range builtins {
 		if s.toolEnabled(name) && !(name == "ask_user" && s.AutoApprove()) {
