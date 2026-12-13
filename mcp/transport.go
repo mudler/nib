@@ -11,6 +11,15 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type filesystemTransport struct{ mcp.Transport }
+
+// IsFilesystemTransport identifies nib's filesystem client without trusting
+// a remote server's choice of name or advertised tools.
+func IsFilesystemTransport(t mcp.Transport) bool {
+	_, ok := t.(filesystemTransport)
+	return ok
+}
+
 // The in-memory servers below run until ctx ends. A server whose ctx is
 // cancelled at exit returns context.Canceled, which is shutdown, not a
 // failure, so it is not reported. Whether a server sees that or its client
@@ -53,7 +62,7 @@ func StartTransports(ctx context.Context, cfg types.Config, shellJobs *ShellJobs
 		}
 	}()
 
-	transports := []mcp.Transport{bashMCPServerClient, filesystemMCPServerClient, webMCPServerClient}
+	transports := []mcp.Transport{bashMCPServerClient, filesystemTransport{filesystemMCPServerClient}, webMCPServerClient}
 
 	// Start the computer_use MCP server only when desktop control is armed
 	// (opt-in). It proxies to the cua-driver over stdio.

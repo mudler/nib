@@ -1841,6 +1841,34 @@ So, for an embedder:
   under `$(...)` that is a pipe, so the TUI refuses a stream it would have used
   anyway.
 
+### Experimental JavaScript tool
+
+Set `run_code: true` in your YAML config and start a new session to let the
+main assistant process intermediate results in JavaScript. The default is off.
+If you use `builtin_tools`, include `run_code` and the filesystem tools you
+want to expose. For example, `builtin_tools: [run_code, glob, read, grep]`
+enables all three SDK methods. Each method takes the ordinary tool's arguments
+as one object and returns its structured result.
+
+A `run_code` call takes a `code` string containing a synchronous function body.
+For example, the assistant can count matches without adding the matching lines
+to the conversation.
+
+```js
+const result = sdk.grep({pat: "TODO"});
+return result.success ? result.count : result.error;
+```
+
+Each call starts a fresh Goja VM. Every nested operation goes through the
+session's approval checks. Approving the script grants no additional tool
+access. The VM has a one-second interrupt and a budget of 32 SDK calls.
+Each SDK result and the final JSON value must fit in 64 KiB.
+
+**Use only with trusted code and data in an isolated environment.** JavaScript
+runs inside nib. Memory use is unbounded, and native operations or approval
+prompts can outlast the interrupt. The filesystem tools retain their usual
+access to files.
+
 ### Selecting agent tools
 
 `types.Config.BuiltinTools` (`builtin_tools` in YAML) controls tool availability,

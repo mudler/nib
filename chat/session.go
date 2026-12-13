@@ -50,6 +50,7 @@ type Session struct {
 	kept                []string                        // batches of inputSource the model saw, not yet in the history
 	modelLimitsProvider llmprovider.ModelLimitsProvider // native capability hidden by tracing wrappers; guarded by modelMu
 	clients             []*mcp.ClientSession
+	filesystem          *mcp.ClientSession
 	hostClients         map[*mcp.ClientSession]bool // sessions of HostTransport
 	hostNames           map[string]bool             // tools they serve; they replace built-ins of the same name
 	mcpClient           *mcp.Client
@@ -73,7 +74,8 @@ type Session struct {
 	skills               []types.Skill
 	cogitoOptions        types.AgentOptions
 	compaction           types.CompactionConfig
-	allowedTools         map[string]bool    // Tools that don't need approval this session
+	allowedTools         map[string]bool // Tools that don't need approval this session
+	runCode              bool
 	toolAllow            map[string]bool    // if non-empty, the only built-in tools exposed to the model
 	allowedBashPrefixes  map[string]bool    // bash first-word grants ("git" → simple `git …` auto-approved)
 	autoApprove          atomic.Bool        // approval_mode: auto, or the /yolo toggle — approve every tool call
@@ -594,6 +596,7 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "aish", Version: "v1.0.0"}, nil)
 	clients := []*mcp.ClientSession{}
+	var filesystem *mcp.ClientSession
 	hostClients := map[*mcp.ClientSession]bool{}
 	hostNames := map[string]bool{}
 
@@ -608,6 +611,9 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 			continue
 		}
 		clients = append(clients, session)
+		if wizmcp.IsFilesystemTransport(transport) {
+			filesystem = session
+		}
 		if isHost {
 			hostClients[session] = true
 			for _, n := range hostToolNames(ctx, session) {
@@ -624,6 +630,7 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 		modelLimitsProvider:  limitsProvider,
 		modelGeneration:      1,
 		clients:              clients,
+		filesystem:           filesystem,
 		hostClients:          hostClients,
 		hostNames:            hostNames,
 		fragment:             cogito.NewEmptyFragment(),
@@ -637,6 +644,7 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 		outputLimits:         cfg.ToolOutputLimits,
 		artifacts:            wizmcp.NewArtifactStore(),
 		allowedTools:         make(map[string]bool),
+		runCode:              cfg.RunCode,
 		toolAllow:            make(map[string]bool),
 		allowedBashPrefixes:  make(map[string]bool),
 		agentStart:           make(map[string]time.Time),
@@ -999,9 +1007,14 @@ func (s *Session) decideToolCallForTurn(req ToolCallRequest, turn *turnApproval)
 		return cogito.ToolCallDecision{Approved: true}
 	}
 	resp := s.callbacks.OnToolCall(req)
+	if req.FromRunCode {
+		// Nested approvals cannot mint grants for subsequent operations.
+		return cogito.ToolCallDecision{Approved: resp.Approved, Adjustment: resp.Adjustment}
+	}
 	s.grantsMu.Lock()
 	defer s.grantsMu.Unlock()
-	if resp.Approved && resp.AllowAllTurn {
+	// An approval of the script cannot authorize its nested calls.
+	if resp.Approved && resp.AllowAllTurn && !(s.runCode && s.toolEnabled("run_code") && req.Name == "run_code") {
 		turn.allowAll = true
 	}
 	if resp.Approved && resp.AlwaysAllow {
@@ -2374,6 +2387,10 @@ func (s *Session) toolOptions(turnCtx context.Context, goal, mainModel string) [
 		}
 	}
 
+	if s.runCode && s.toolEnabled("run_code") {
+		opts = append(opts, s.withTool(s.runCodeDefinition(turnCtx, s.currentApprovalTurn())))
+	}
+
 	// Restrict built-in host tools (read/write/edit/bash/glob/grep/web_*) to the
 	// allowlist too, but never MCP servers the user explicitly configured. The
 	// filter is also the point where configured MCP tool names are registered as
@@ -2599,6 +2616,11 @@ func (s *Session) SendMessageWithDelivery(text string, delivery InputDelivery, p
 			// a backgrounded sub-agent is doing.
 			if state.AgentID != "" {
 				s.agentLogs.recordCall(state.AgentID, tool)
+				// The SDK belongs to the main session. A child can have
+				// narrower tool access and a distinct approval identity.
+				if s.runCode && s.toolEnabled("run_code") && tool.Name == "run_code" {
+					return cogito.ToolCallDecision{Adjustment: "run_code requires the main session"}
+				}
 			}
 			args, err := json.Marshal(tool.Arguments)
 			if err != nil {
@@ -3812,6 +3834,9 @@ func (s *Session) ToolCount() int {
 		if s.toolEnabled(name) {
 			n++
 		}
+	}
+	if s.runCode && s.toolEnabled("run_code") {
+		n++
 	}
 	// Built-in tools the Session registers directly.
 	builtins := []string{

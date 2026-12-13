@@ -78,10 +78,12 @@ type Message struct {
 
 // ToolCallRequest contains information about a tool the agent wants to run.
 type ToolCallRequest struct {
-	Name      string
-	Arguments string
-	Reasoning string
-	AgentID   string // non-empty when the requesting caller is a sub-agent
+	// FromRunCode marks an SDK call. Approval applies only to this operation.
+	FromRunCode bool
+	Name        string
+	Arguments   string
+	Reasoning   string
+	AgentID     string // non-empty when the requesting caller is a sub-agent
 	// ExternalSources identifies untrusted data still present in the active
 	// conversation. A non-empty value forces consequential calls through the
 	// approval gate unless session-wide auto-approval is active.
