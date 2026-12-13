@@ -392,6 +392,9 @@ type Config struct {
 	// AllowedTools are tool names pre-approved without prompting (always honored;
 	// the basis of "allowlist" mode).
 	AllowedTools []string `yaml:"allowed_tools"`
+	// RunCode enables experimental in-process JavaScript for trusted sessions.
+	RunCode bool `yaml:"run_code,omitempty"`
+
 	// BuiltinTools, if non-empty, restricts which built-in tools and
 	// self-config tools are exposed to the model (by name) — an allowlist.
 	// Empty means all of them. Trims the prompt for small local models;
