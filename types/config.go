@@ -480,6 +480,8 @@ type Config struct {
 	// WorkingDir, when non-empty, is the directory host tools (bash, filesystem)
 	// operate in. Runtime-only; empty means the process cwd (legacy behavior).
 	WorkingDir string `yaml:"-"`
+	// Sandbox selects the initial Bash policy. Empty preserves full access.
+	Sandbox string `yaml:"-"`
 	// BaseDir overrides the config/plugins/skills root for this invocation, so
 	// an embedder's state does not collide with a separately installed nib.
 	// Set by config.LoadWith from LoadOptions.BaseDir; empty means nib's own

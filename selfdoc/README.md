@@ -1445,6 +1445,54 @@ a one-line notice in the CLI banner. Yolo mode also skips the fresh-approval
 boundary for external content when opt-in prompt-injection protection is active.
 Pre-tool hooks still run and can enforce configured policies.
 
+## Bash sandbox
+
+On Linux, install the distribution's bubblewrap package and start nib in the
+project directory with `nib --sandbox read-only` or
+`nib --sandbox workspace-write`. Use `/sandbox` in the CLI or TUI to check the
+current mode. A change such as `/sandbox workspace-write` applies to new
+`bash` and `bash_background` jobs for this session. Running jobs keep their
+original mode, including jobs detached with Ctrl+B.
+
+| Mode | Host filesystem access |
+|---|---|
+| `read-only` | Read the workspace and system programs, libraries and configuration. No persistent writes. |
+| `workspace-write` | Same reads, plus writes inside the workspace. |
+| `full` (default) | Run directly with the user's permissions and network access. |
+
+Restricted modes require `/usr/bin/bwrap` and permission to create Linux
+namespaces. Each job gets a private network namespace, process list, devices
+and temporary directory. Put builds and tools in the project or system
+directories. Shells installed elsewhere can be inaccessible. Choose a project
+directory below the filesystem root and outside device or kernel filesystems.
+Writable workspaces with nested mounts are rejected. If setup fails, the
+command fails without an unrestricted retry.
+
+The sandbox covers the two built-in Bash tools and their descendants.
+Approvals and classification still run independently, and `--yolo` keeps the
+selected sandbox mode. Other tools and hooks run under their own permissions.
+Commands inherit the process environment and can access sockets and hard links
+inside the workspace. Keep sensitive data and privileged sockets out of it.
+
+Bash results include `sandbox.mode` and `sandbox.enforcement`. A successful
+restricted job reports `full`. A pending or failed job reports `partial`
+because the wrapper cannot confirm successful setup from a nonzero exit.
+Check `bash_job_wait` or `bash_job_output` for the final report and stderr.
+Unrestricted jobs report `none`.
+
+Go callers can set `types.Config.Sandbox` at startup and update a shared
+`mcp.ShellJobs` with `SetSandbox`. To wrap a separate command, import
+`github.com/mudler/nib/sandbox` and check both preparation and execution.
+
+```go
+policy := sandbox.Policy{Mode: sandbox.ReadOnly, Dir: workspace}
+cmd, err := policy.CommandContext(ctx, "git", "status", "--short")
+if err != nil {
+    return err
+}
+return cmd.Run()
+```
+
 ## Tool Approval
 
 By default nib auto-approves read-only tool calls (reads, searches, and safe

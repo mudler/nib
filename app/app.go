@@ -22,6 +22,7 @@ import (
 	"github.com/mudler/nib/internal"
 	"github.com/mudler/nib/mcp"
 	"github.com/mudler/nib/plugin"
+	"github.com/mudler/nib/sandbox"
 	"github.com/mudler/nib/setup"
 	"github.com/mudler/nib/trace"
 	"github.com/mudler/nib/tui/render/full"
@@ -351,6 +352,12 @@ func runCtx(ctx context.Context, o Options) int {
 	jsonFlag := fs.Bool("json", false, "Machine-readable mode: read one message per stdin line, write JSON Lines events to stdout (implies --cli)")
 	setupFlag := fs.Bool("setup", false, "Run the interactive model setup wizard")
 	traceDirFlag := fs.String("trace-dir", "", "Write a session LLM trace (NDJSON) and token totals (usage.json) to this directory; also via NIB_TRACE_DIR")
+	var sandboxFlag sandbox.Mode
+	fs.Func("sandbox", "Bash access: read-only, workspace-write or full (default)", func(s string) error {
+		mode, err := sandbox.Parse(s)
+		sandboxFlag = mode
+		return err
+	})
 	yoloFlag := fs.Bool("yolo", false, "Auto-approve every tool call without prompting; also via NIB_YOLO")
 	noSavedEndpointFlag := fs.Bool("no-saved-endpoint", false, "Start on the configured endpoint, ignoring the last endpoint pick saved in provider.json; also via NIB_NO_SAVED_ENDPOINT")
 	resumeFlag := fs.Bool("resume", false, "Resume a recorded session: an id given as a bare argument after this flag loads it directly, otherwise the newest session (this directory unless --all) is used")
@@ -381,6 +388,9 @@ func runCtx(ctx context.Context, o Options) int {
 	}
 
 	cfg := loadConfig(o)
+	if sandboxFlag != "" {
+		cfg.Sandbox = string(sandboxFlag)
+	}
 
 	// The name travels with the config because the system prompt is rendered
 	// from it, and that prompt tells the model what the user can type. Assigned
@@ -469,7 +479,7 @@ func runCtx(ctx context.Context, o Options) int {
 
 	// Shared shell-job registry: the shell MCP server starts/manages jobs in it,
 	// and the TUI lists them (footer) and backgrounds the foreground one (Ctrl+B).
-	shellJobs := mcp.NewShellJobs()
+	shellJobs := mcp.NewShellJobsInDir(cfg.WorkingDir)
 
 	// Output limits policy and artifact store: shared between the MCP tool
 	// servers (bash, filesystem) and the Session. The Session's SetToolOutputLimits
@@ -548,7 +558,7 @@ func runCtx(ctx context.Context, o Options) int {
 		height := parseHeight(h)
 		useTmux := *tmuxFlag || (cmd.IsInTmux() && !*noTmuxFlag)
 		if useTmux && cmd.IsInTmux() {
-			if err := cmd.RunTmuxSplit(o.name(), *heightFlag, cfg.TraceDir); err != nil {
+			if err := cmd.RunTmuxSplitWithSandbox(o.name(), *heightFlag, cfg.TraceDir, cfg.Sandbox); err != nil {
 				fmt.Fprintf(o.stderr(), "Error: %v\n", err)
 				return 1
 			}

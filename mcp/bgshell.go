@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mudler/nib/internal/proc"
+	"github.com/mudler/nib/sandbox"
 )
 
 // bgMaxOutput caps the captured output per stream for a shell job, so a chatty
@@ -118,6 +119,7 @@ func (w *lockedBuffer) page(offset, limit int) (string, int, int) {
 // background (detach == nil) or run in the foreground as a detachable job
 // (detach != nil) that the user can background mid-run with Ctrl+B.
 type bgJob struct {
+	policy  sandbox.Mode
 	id      string
 	script  string
 	stdout  lockedBuffer
@@ -169,9 +171,10 @@ func (j *bgJob) snapshot() (done bool, code int, errMsg string) {
 
 // toOutput renders the job as a bash-tool result.
 func (j *bgJob) toOutput(script string, limits *OutputLimitsPolicy, artifacts *ArtifactStore) executeCommandOutput {
-	_, code, errMsg := j.snapshot()
+	done, code, errMsg := j.snapshot()
 	l := limits.Resolved()
 	return executeCommandOutput{
+		Sandbox:  j.policy.Report(done && code == 0 && errMsg == ""),
 		Script:   script,
 		Stdout:   LimitOutput(j.stdout.String(), "bash", l, artifacts),
 		Stderr:   LimitOutput(j.stderr.String(), "bash", l, artifacts),
@@ -232,12 +235,13 @@ type bgJobManager struct {
 
 	// dir, when non-empty, is the working directory launched commands run in
 	// (cmd.Dir). Empty means the process cwd (legacy behavior).
-	dir string
+	dir    string
+	policy sandbox.Mode // guarded by mu, copied into each job at launch
 }
 
 func newBgJobManager() *bgJobManager { return newBgJobManagerInDir("") }
 func newBgJobManagerInDir(dir string) *bgJobManager {
-	return &bgJobManager{jobs: map[string]*bgJob{}, dir: dir}
+	return &bgJobManager{jobs: map[string]*bgJob{}, dir: dir, policy: sandbox.Full}
 }
 
 // launch starts script under a context derived from parent (so the job survives
@@ -247,12 +251,13 @@ func newBgJobManagerInDir(dir string) *bgJobManager {
 func (m *bgJobManager) launch(parent context.Context, script string, foreground bool) *bgJob {
 	m.mu.Lock()
 	m.seq++
+	policy := m.policy
 	id := "bg-" + strconv.Itoa(m.seq)
 	m.mu.Unlock()
 	m.prune(time.Now())
 
 	ctx, cancel := context.WithCancel(parent)
-	j := &bgJob{id: id, script: script, cancel: cancel, started: time.Now(), doneCh: make(chan struct{})}
+	j := &bgJob{policy: policy, id: id, script: script, cancel: cancel, started: time.Now(), doneCh: make(chan struct{})}
 	j.touch(j.started)
 	j.stdout.onWrite = func() { j.touch(time.Now()) }
 	j.stderr.onWrite = j.stdout.onWrite
@@ -269,19 +274,16 @@ func (m *bgJobManager) launch(parent context.Context, script string, foreground 
 	}
 
 	shellExec, shellArgs := shellInvocation(script)
-	cmd := exec.CommandContext(ctx, shellExec, shellArgs...)
-	if m.dir != "" {
-		cmd.Dir = m.dir
+	cmd, err := (sandbox.Policy{Mode: policy, Dir: m.dir}).CommandContext(ctx, shellExec, shellArgs...)
+	if err == nil {
+		cmd.Stdout = &j.stdout
+		cmd.Stderr = &j.stderr
+		// Start captures Cancel and WaitDelay when it arms the context watchdog.
+		proc.Group(cmd)
+		cmd.WaitDelay = bgJobWaitDelay
+		err = cmd.Start()
 	}
-	cmd.Stdout = &j.stdout
-	cmd.Stderr = &j.stderr
-
-	// Both must be set before Start: Start captures Cancel and WaitDelay when it
-	// arms the context watchdog.
-	proc.Group(cmd)
-	cmd.WaitDelay = bgJobWaitDelay
-
-	if err := cmd.Start(); err != nil {
+	if err != nil {
 		cancel()
 		j.mu.Lock()
 		j.done, j.exitCode, j.errMsg = true, -1, err.Error()
@@ -572,6 +574,36 @@ func NewShellJobs() *ShellJobs { return &ShellJobs{mgr: newBgJobManager()} }
 // (cmd.Dir). An empty dir preserves the legacy process-cwd behavior.
 func NewShellJobsInDir(dir string) *ShellJobs { return &ShellJobs{mgr: newBgJobManagerInDir(dir)} }
 
+// SetSandbox applies to future jobs only. Existing jobs retain their policy.
+func (s *ShellJobs) SetSandbox(mode string) error {
+	policy, err := sandbox.Parse(mode)
+	if err != nil {
+		return err
+	}
+	s.mgr.mu.Lock()
+	defer s.mgr.mu.Unlock()
+	s.mgr.policy = policy
+	return nil
+}
+
+// SandboxStatus handles a session mode change or a query (empty mode).
+func (s *ShellJobs) SandboxStatus(mode string) string {
+	if s == nil {
+		return "Shell jobs unavailable"
+	}
+	if mode != "" {
+		if err := s.SetSandbox(mode); err != nil {
+			return err.Error()
+		}
+	}
+	s.mgr.mu.Lock()
+	defer s.mgr.mu.Unlock()
+	if s.mgr.policy == sandbox.Full {
+		return "Bash sandbox: full (unrestricted)"
+	}
+	return "Bash sandbox: " + string(s.mgr.policy) + " (requires Linux and bubblewrap)"
+}
+
 // ShellJobInfo is a UI-facing snapshot of a shell job.
 type ShellJobInfo struct {
 	ID      string
@@ -718,13 +750,14 @@ type bgWaitInput struct {
 }
 
 type bgOutputResult struct {
-	JobID    string `json:"job_id"`
-	Status   string `json:"status" jsonschema:"running, completed, or failed"`
-	Done     bool   `json:"done"`
-	ExitCode int    `json:"exit_code" jsonschema:"exit code (valid once done)"`
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	Error    string `json:"error,omitempty"`
+	Sandbox  sandbox.Report `json:"sandbox"`
+	JobID    string         `json:"job_id"`
+	Status   string         `json:"status" jsonschema:"running, completed, or failed"`
+	Done     bool           `json:"done"`
+	ExitCode int            `json:"exit_code" jsonschema:"exit code (valid once done)"`
+	Stdout   string         `json:"stdout"`
+	Stderr   string         `json:"stderr"`
+	Error    string         `json:"error,omitempty"`
 	// Paging over stdout. Offsets count from the first byte the job wrote,
 	// so they stay valid after old output is dropped.
 	Offset     int  `json:"offset,omitempty" jsonschema:"byte offset this stdout page starts at"`
@@ -742,6 +775,7 @@ func outputResult(j *bgJob, offset, limit int, limits *OutputLimitsPolicy, artif
 	stdout, start, total := j.stdout.page(offset, limit)
 	l := limits.Resolved()
 	res := bgOutputResult{
+		Sandbox:    j.policy.Report(done && code == 0 && errMsg == ""),
 		JobID:      j.id,
 		Status:     j.status(),
 		Done:       done,
@@ -763,8 +797,9 @@ type bgStartInput struct {
 	Script string `json:"script" jsonschema:"the shell script to run in the background"`
 }
 type bgStartOutput struct {
-	JobID   string `json:"job_id" jsonschema:"id of the started background job"`
-	Message string `json:"message" jsonschema:"human-readable status"`
+	Sandbox sandbox.Report `json:"sandbox"`
+	JobID   string         `json:"job_id" jsonschema:"id of the started background job"`
+	Message string         `json:"message" jsonschema:"human-readable status"`
 }
 
 type bgJobInfo struct {
@@ -791,7 +826,12 @@ func registerBackgroundShellTools(srvCtx context.Context, server *mcp.Server, mg
 		Description: "Run a shell script in the background and return immediately with a job_id. Use this for long-running commands (servers, builds, watchers, downloads) so the conversation isn't blocked. Read progress with bash_job_output and stop it with bash_job_kill.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in bgStartInput) (*mcp.CallToolResult, bgStartOutput, error) {
 		j := mgr.launch(srvCtx, in.Script, false)
-		return nil, bgStartOutput{JobID: j.id, Message: "Started background job " + j.id}, nil
+		msg := "Submitted background job " + j.id
+		done, code, errMsg := j.snapshot()
+		if done && errMsg != "" {
+			msg = "Background job failed: " + errMsg
+		}
+		return nil, bgStartOutput{Sandbox: j.policy.Report(done && code == 0 && errMsg == ""), JobID: j.id, Message: msg}, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
