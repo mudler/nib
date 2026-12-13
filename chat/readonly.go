@@ -9,6 +9,7 @@ import "encoding/json"
 // separately by inspecting the command.
 var readOnlyTools = map[string]bool{
 	"read":             true,
+	"spill_read":       true,
 	"grep":             true,
 	"glob":             true,
 	"index":            true,

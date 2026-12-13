@@ -9,7 +9,7 @@ import (
 // languages landed, so a model working in Python read it and skipped the tool.
 // It must name what codeindex actually supports.
 func TestIndexToolDescriptionListsSupportedLanguages(t *testing.T) {
-	desc := indexToolDefinition(func(p string) string { return p }).Tool().Function.Description
+	desc := indexToolDefinition(nil, func(p string) string { return p }).Tool().Function.Description
 	for _, ext := range []string{".go", ".py", ".ts", ".rs", ".java"} {
 		if !strings.Contains(desc, ext) {
 			t.Fatalf("description does not list %s:\n%s", ext, desc)
@@ -24,7 +24,7 @@ func TestIndexToolDescriptionListsSupportedLanguages(t *testing.T) {
 // file instead of reading it. The description must point index at large files
 // only.
 func TestIndexToolDescriptionDoesNotPutIndexFirst(t *testing.T) {
-	desc := indexToolDefinition(func(p string) string { return p }).Tool().Function.Description
+	desc := indexToolDefinition(nil, func(p string) string { return p }).Tool().Function.Description
 	if strings.Contains(desc, "FIRST") {
 		t.Fatalf("description still makes index the first step:\n%s", desc)
 	}

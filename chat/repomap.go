@@ -25,6 +25,7 @@ type repoMapArgs struct {
 }
 
 type repoMapTool struct {
+	session       *Session
 	workerFactory func(context.Context) repoMapWorker
 	workingDir    string
 	resolvePath   func(string) string
@@ -66,7 +67,7 @@ func (t *repoMapTool) RunContext(ctx context.Context, args map[string]any) (stri
 	if factory == nil {
 		factory = newRepoMapWorker
 	}
-	out, err := renderRepoMapWith(ctx, resolved, budget, factory, repoMapLimitsDefault)
+	out, err := renderSessionMap(ctx, resolved, budget, factory, repoMapLimitsDefault, t.session)
 	if err != nil {
 		return "repo_map failed: " + err.Error(), nil, nil
 	}
@@ -114,9 +115,9 @@ func renderRepoMapFile(fe repoMapFileEntry) string {
 	return b.String()
 }
 
-func repoMapToolDefinition(workingDir string, resolvePath func(string) string) cogito.ToolDefinitionInterface {
+func repoMapToolDefinition(session *Session, workingDir string, resolvePath func(string) string) cogito.ToolDefinitionInterface {
 	return cogito.NewToolDefinition[map[string]any](
-		&repoMapTool{workingDir: workingDir, resolvePath: resolvePath},
+		&repoMapTool{session: session, workingDir: workingDir, resolvePath: resolvePath},
 		repoMapArgs{},
 		"repo_map",
 		"Return a bird's-eye map of a codebase: a token-budgeted tree of the definitions "+
