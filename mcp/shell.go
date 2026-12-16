@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/mudler/nib/sandbox"
 )
 
 // Input type for executing shell scripts
@@ -16,14 +17,15 @@ type executeCommandInput struct {
 
 // Output type for script execution results
 type executeCommandOutput struct {
-	Script       string `json:"script" jsonschema:"the script that was executed"`
-	Stdout       string `json:"stdout" jsonschema:"standard output from the script"`
-	Stderr       string `json:"stderr" jsonschema:"standard error from the script"`
-	ExitCode     int    `json:"exit_code" jsonschema:"exit code of the script (0 means success)"`
-	Success      bool   `json:"success" jsonschema:"whether the script executed successfully"`
-	Error        string `json:"error,omitempty" jsonschema:"error message if execution failed"`
-	Backgrounded bool   `json:"backgrounded,omitempty" jsonschema:"true if the user backgrounded this command mid-run; it keeps running — read further output via bash_job_output"`
-	JobID        string `json:"job_id,omitempty" jsonschema:"id of the background job when backgrounded"`
+	Sandbox      sandbox.Report `json:"sandbox"`
+	Script       string         `json:"script" jsonschema:"the script that was executed"`
+	Stdout       string         `json:"stdout" jsonschema:"standard output from the script"`
+	Stderr       string         `json:"stderr" jsonschema:"standard error from the script"`
+	ExitCode     int            `json:"exit_code" jsonschema:"exit code of the script (0 means success)"`
+	Success      bool           `json:"success" jsonschema:"whether the script executed successfully"`
+	Error        string         `json:"error,omitempty" jsonschema:"error message if execution failed"`
+	Backgrounded bool           `json:"backgrounded,omitempty" jsonschema:"true if the user backgrounded this command mid-run; it keeps running — read further output via bash_job_output"`
+	JobID        string         `json:"job_id,omitempty" jsonschema:"id of the background job when backgrounded"`
 }
 
 // getShellCommand returns the shell command to use, defaulting to "sh" if not set
