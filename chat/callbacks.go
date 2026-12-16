@@ -31,6 +31,7 @@ type AgentEvent struct {
 	ID               string
 	Type             string // agent type name (e.g. "explore"); empty for generic
 	Task             string
+	Worktree         string // absolute Git worktree root, empty when sharing the parent directory
 	Status           AgentStatus
 	// Background is true for a sub-agent that runs detached from the turn:
 	// spawned in the background. One the user detached stays false here;

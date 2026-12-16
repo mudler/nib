@@ -331,10 +331,24 @@ Small or tightly coupled tasks stay at the root. When a workflow needs implement
 and independent review, the root dispatches those agents after collecting planning results.
 
 A child does not inherit the root conversation. Its brief needs the objective,
-relevant context, repository and working-directory or worktree paths, scope,
-constraints, acceptance checks, and expected report. Concurrent tasks need explicit
-file or worktree ownership: spawning does not create isolation. Parallel work should
-use independent tasks, not conflicting edits.
+relevant context, scope, constraints, acceptance checks, and expected report.
+Use relative paths and assign independent tasks to avoid integration conflicts.
+
+In a Git checkout, nib creates a separate detached worktree at the current
+`HEAD` for each foreground or background child. Pending edits in the parent
+stay there. The built-in shell and file tools start in the corresponding
+subdirectory if it exists, or at the worktree root otherwise. Absolute paths,
+external tools and Git refs remain shared. This is not a sandbox. If Git or
+worktree setup is unavailable, nib tells both agents they share the parent
+directory. Coordinate edits in that case.
+
+The spawn notice and `chat.AgentEvent.Worktree` report the checkout path.
+Follow-ups to the same agent reuse it. Review changes there and integrate them
+explicitly, for example by cherry-picking a child commit. At session close,
+when agents and shell jobs are idle, nib removes clean detached worktrees still
+at their starting commit. It keeps changed checkouts, including those with
+ignored files. Use `git worktree list` to find them and `git worktree remove
+<path>` after saving the work you need.
 
 The harness gives children task guidance, including children with custom personas.
 Children must stay within their assigned scope and report blockers or missing context.
