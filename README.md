@@ -821,7 +821,8 @@ client version; it does not establish account access.
 
 The ChatGPT subscription picker adds conservative suggestions from the bundled
 catalog when the live list omits them: `gpt-6-astra`, `gpt-6.1-sol`,
-`gpt-6-luna`, `gpt-6.2-sol`, and `gpt-6.2-astra`. These are distinct model IDs.
+`gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.3-astra`. These are
+distinct model IDs.
 These suggestions apply only to the official ChatGPT route. A model explicitly
 hidden by the backend stays hidden. The picker and `/models` label the combined
 list as unverified suggestions. You can also type an exact ID outside this list;
@@ -1944,7 +1945,7 @@ MIT
 ## Model catalog maintenance
 
 The embedded model metadata in `llmprovider/catalog/catalog.json.zst` comes from
-[oh-my-pi's models.json](https://github.com/can1357/oh-my-pi/blob/9319b0b3074e2198f5f20db153643109fd01cc29/packages/catalog/src/models.json).
+[oh-my-pi's models.json](https://github.com/can1357/oh-my-pi/blob/aa47d781591446fc3f3dc3934419718c642917c8/packages/catalog/src/models.json).
 This is separate from the skill/plugin catalog. `llmprovider/catalog/provenance.json`
 records the immutable source revision, path, raw SHA-256 and validation version.
 The artifact retains the full upstream JSON, including records that are not chat

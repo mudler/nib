@@ -350,7 +350,7 @@ func TestEmbeddedProvenance(t *testing.T) {
 }
 
 func TestCodexFreshModelsUseOfficialRoute(t *testing.T) {
-	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		m, ok := Lookup("openai-codex", id, "")
 		if !ok || m.ID != id || m.Provider != "openai-codex" || m.API != "openai-codex-responses" || m.BaseURL != "https://chatgpt.com/backend-api" {
 			t.Errorf("%s: missing official Codex metadata: %+v (found %v)", id, m, ok)
