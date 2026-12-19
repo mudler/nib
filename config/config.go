@@ -452,17 +452,44 @@ func withDefaults(cfg types.Config) types.Config {
 		cfg.Compaction.SummaryMaxTokens = 16384
 	}
 
-	// Tool-output pruning is defaulted as a block, not field by field: a zero
-	// HighWaterTokens is meaningful on its own (it disables size pruning while
-	// leaving the stale-read rule on), so it can only be treated as "unset" when
-	// the whole block is absent. Field-by-field defaulting would make that
-	// documented setting unexpressible.
+	// Tool-output pruning is OPT-IN: stubbing old tool results rewrites the
+	// request prefix and breaks provider-side prefix (KV) caches, so a user
+	// who never configured it gets full tool output. Enabling is explicit:
+	// tool_output_pruning.enabled: true (or `disabled: false` with a non-zero
+	// sibling — see types.ToolOutputPruningConfig).
+	//
+	// It is defaulted as a block, not field by field: a zero HighWaterTokens
+	// is meaningful on its own (it disables size pruning while leaving the
+	// stale-read rule on), so it can only be treated as "unset" when the whole
+	// block is absent. Field-by-field defaulting would make that documented
+	// setting unexpressible.
 	if cfg.ToolOutputPruning == (types.ToolOutputPruningConfig{}) {
+		// Block absent: pruning OFF by default (it breaks provider prefix
+		// caches). Thresholds are filled so an `enabled: true` dropped in
+		// later has something to govern.
 		cfg.ToolOutputPruning = types.ToolOutputPruningConfig{
+			Disabled:        true,
 			HighWaterTokens: 24000,
 			LowWaterTokens:  8000,
 			MinResultTokens: 200,
 		}
+	} else if cfg.ToolOutputPruning.Enabled {
+		// The positive-sense opt-in: `enabled: true` turns pruning on unless
+		// `disabled: true` says otherwise. Zero thresholds take the defaults;
+		// a non-zero one (including the documented `high_water_tokens: 0`
+		// size-pruning-off) survives untouched.
+		cfg.ToolOutputPruning.Disabled = false
+		p := cfg.ToolOutputPruning
+		if p.HighWaterTokens == 0 {
+			p.HighWaterTokens = 24000
+		}
+		if p.LowWaterTokens == 0 {
+			p.LowWaterTokens = 8000
+		}
+		if p.MinResultTokens == 0 {
+			p.MinResultTokens = 200
+		}
+		cfg.ToolOutputPruning = p
 	}
 	// Tool-output limits: same whole-block defaulting as pruning. A zero
 	// Budget is meaningful (uses the built-in default), so the block is

@@ -226,6 +226,11 @@ func TestWriteSettingSeedsBlockDefaultedPruning(t *testing.T) {
 	if !p.DisableStaleReads || p.HighWaterTokens != 24000 || p.LowWaterTokens != 8000 || p.MinResultTokens != 200 {
 		t.Fatalf("pruning = %+v, want the defaults kept beside the new key", p)
 	}
+	// Seeding must not silently turn pruning ON: the seeded block carries the
+	// default Disabled: true.
+	if !p.Disabled {
+		t.Fatalf("pruning = %+v, want Disabled kept true by the seeded defaults", p)
+	}
 }
 
 func TestUnsetSettingRemovesKeyAndEmptyParents(t *testing.T) {
