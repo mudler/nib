@@ -87,7 +87,21 @@ type OverflowPattern struct {
 // with a short stub in the messages sent to the model. It never changes the
 // conversation nib stores.
 //
-// The booleans are negative-sense on purpose, like CompactionConfig.Disabled: an
+// The `enabled` boolean is the positive-sense exception, and it exists for the
+// same reason `Disabled` is negative-sense: the zero value of the block must
+// mean "absent" so config.withDefaults can detect and fill it. `enabled: false`
+// IS the zero value, so it carries no information alone — opt in with
+// `enabled: true`, or with any other non-zero key in the block.
+//
+// When the block is present (any key set), the defaults are:
+//   - high water 24k tokens, low water 8k, min result 200 tokens
+//   - size sweep ON
+//   - stale read rule ON
+//
+// Unless `enabled: true` is set, pruning is OFF regardless (opt-in default).
+// When the block is absent, `Disabled: true` is applied by withDefaults.
+//
+// The other booleans are negative-sense, like CompactionConfig.Disabled: an
 // unset Go bool is false, so a positively-named `stale_reads: true` would mean
 // that omitting the key DISABLES the rule — the opposite of the intended
 // default.
@@ -96,7 +110,10 @@ type OverflowPattern struct {
 // block is absent by comparing it against the zero struct, which stops
 // compiling the moment a slice or map field is added here.
 type ToolOutputPruningConfig struct {
-	// Disabled turns OFF both rules. Zero value (false) = pruning ON.
+	// Enabled turns pruning ON. Opt-in: absent (false) = pruning OFF unless
+	// the whole block is present, in which case the sibling defaults govern.
+	Enabled bool `yaml:"enabled"`
+	// Disabled turns OFF both rules. True = pruning OFF.
 	Disabled bool `yaml:"disabled"`
 	// DisableStaleReads turns off only the rule that stubs a read whose file a
 	// later edit or write changed. Zero value (false) = that rule ON.

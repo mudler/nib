@@ -72,26 +72,53 @@ func TestPruningZeroHighWaterNeedsANonZeroSibling(t *testing.T) {
 	}
 }
 
-// Zero value means enabled, matching the compaction block. A user who never
-// heard of this feature gets it, and `disabled: true` is the opt-out.
-func TestPruningDefaultsAreEnabledWithSaneThresholds(t *testing.T) {
+// The `enabled` key is the positive-sense opt-in. It must bind through the
+// real load path, and an explicit `enabled: true` must win over the
+// absent-block default of Disabled.
+func TestPruningEnabledBindsAndTurnsPruningOn(t *testing.T) {
+	p := loadPruningYAML(t, "tool_output_pruning:\n"+
+		"  enabled: true\n"+
+		"  high_water_tokens: 31337\n")
+
+	if !p.Enabled {
+		t.Error("`enabled: true` did not bind")
+	}
+	if p.Disabled {
+		t.Error("`enabled: true` left pruning disabled")
+	}
+	if p.HighWaterTokens != 31337 {
+		t.Errorf("HighWaterTokens = %d, want 31337", p.HighWaterTokens)
+	}
+}
+
+// `enabled: true` with no thresholds gets the standard ones.
+func TestPruningEnabledFillsThresholdDefaults(t *testing.T) {
+	p := loadPruningYAML(t, "tool_output_pruning:\n  enabled: true\n")
+
+	if p.Disabled {
+		t.Error("`enabled: true` left pruning disabled")
+	}
+	if p.HighWaterTokens != 24000 || p.LowWaterTokens != 8000 || p.MinResultTokens != 200 {
+		t.Errorf("thresholds = %+v, want 24000/8000/200", p)
+	}
+}
+
+// An absent block means pruning OFF: stubbing rewrites the request prefix and
+// breaks provider KV caches, so it is opt-in.
+func TestPruningDefaultsAreDisabledByDefault(t *testing.T) {
 	cfg := withDefaults(types.Config{})
 
 	p := cfg.ToolOutputPruning
-	if p.Disabled {
-		t.Fatal("pruning should default to enabled")
+	if !p.Disabled {
+		t.Fatal("pruning should default to disabled (opt-in)")
 	}
-	if p.DisableStaleReads {
-		t.Fatal("the stale-read rule should default to enabled")
+	if p.Enabled {
+		t.Fatal("Enabled should be false when the block is absent")
 	}
-	if p.HighWaterTokens != 24000 {
-		t.Fatalf("HighWaterTokens = %d, want 24000", p.HighWaterTokens)
-	}
-	if p.LowWaterTokens != 8000 {
-		t.Fatalf("LowWaterTokens = %d, want 8000", p.LowWaterTokens)
-	}
-	if p.MinResultTokens != 200 {
-		t.Fatalf("MinResultTokens = %d, want 200", p.MinResultTokens)
+	// Thresholds are still filled so a later `enabled: true` has something to
+	// govern.
+	if p.HighWaterTokens != 24000 || p.LowWaterTokens != 8000 || p.MinResultTokens != 200 {
+		t.Errorf("thresholds = %+v, want 24000/8000/200", p)
 	}
 }
 
