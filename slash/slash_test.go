@@ -360,3 +360,15 @@ func TestResolveModelUnlisted(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveSandbox(t *testing.T) {
+	for _, mode := range []string{"", "full", "read-only", "workspace-write"} {
+		got := Resolve("/sandbox "+mode, nil, nil, nil)
+		if got.Kind != KindSandbox || got.Sandbox != mode {
+			t.Fatal(got)
+		}
+	}
+	if got := Resolve("/sandbox invalid", nil, nil, nil); got.Kind != KindError {
+		t.Fatal(got)
+	}
+}

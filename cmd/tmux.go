@@ -38,6 +38,11 @@ func IsInTmux() bool {
 // forwarded as an explicit --trace-dir flag instead. The caller has already
 // preflighted it, so nothing here re-checks that the directory is writable.
 func RunTmuxSplit(programName, height, traceDir string) error {
+	return RunTmuxSplitWithSandbox(programName, height, traceDir, "")
+}
+
+// RunTmuxSplitWithSandbox forwards the validated policy into the new process.
+func RunTmuxSplitWithSandbox(programName, height, traceDir, mode string) error {
 	// Get current working directory
 	dir, err := os.Getwd()
 	if err != nil {
@@ -62,7 +67,7 @@ func RunTmuxSplit(programName, height, traceDir string) error {
 	defer os.Remove(outPath)
 	channel := "nib-" + filepath.Base(outPath)
 
-	inner := tmuxInnerCommand(programName, executable, height, traceDir, outPath, channel)
+	inner := tmuxInnerCommand(programName, executable, height, traceDir, outPath, channel, mode)
 
 	// -v vertical split (pane below), -l height, -c working dir. Focus moves to
 	// the new pane so the user interacts with nib.
@@ -96,7 +101,7 @@ func RunTmuxSplit(programName, height, traceDir string) error {
 //
 // An empty executable means os.Executable() failed and the program name is the
 // only thing left to go on.
-func tmuxInnerCommand(programName, executable, height, traceDir, outPath, channel string) string {
+func tmuxInnerCommand(programName, executable, height, traceDir, outPath, channel string, mode ...string) string {
 	// The trace dir travels as a flag rather than through the environment
 	// because `tmux split-window` gives the pane the tmux server's environment,
 	// not this process's: NIB_TRACE_DIR set in the user's shell never reaches
@@ -105,12 +110,15 @@ func tmuxInnerCommand(programName, executable, height, traceDir, outPath, channe
 	//
 	// Quoted as ONE word, unlike the invocation above: this is a single path
 	// argument, so a dir with a space in it has to stay a single argument.
-	trace := ""
+	flags := ""
 	if traceDir != "" {
-		trace = " --trace-dir " + shellQuote(traceDir)
+		flags = " --trace-dir " + shellQuote(traceDir)
+	}
+	if len(mode) > 0 && mode[0] != "" {
+		flags += " --sandbox " + shellQuote(mode[0])
 	}
 	return fmt.Sprintf("%s --height %s --no-tmux%s > %s; tmux wait-for -S %s",
-		tmuxSelfInvocation(programName, executable), height, trace, shellQuote(outPath), shellQuote(channel))
+		tmuxSelfInvocation(programName, executable), height, flags, shellQuote(outPath), shellQuote(channel))
 }
 
 // tmuxSelfInvocation renders how the pane re-enters THIS program.
