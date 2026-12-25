@@ -13,6 +13,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/mudler/cogito"
@@ -53,6 +55,7 @@ func init() {
 func openAIFactory(def provider.Definition, config types.ModelProviderConfig, store *auth.Store, temperature float32) (cogito.LLM, error) {
 	baseURL, apiKey := openAIEndpoint(def, config, store)
 	llm := clients.NewLocalAILLM(config.Model, apiKey, baseURL)
+	llm.SetHTTPClient(titledHTTPClient(baseURL))
 	llm.SetTemperature(temperature)
 	llm.SetMetadata(config.Metadata)
 	llm.SetReasoningEffort(config.ReasoningEffort)
@@ -72,6 +75,26 @@ func openAIFactory(def provider.Definition, config types.ModelProviderConfig, st
 	}
 
 	return llm, nil
+}
+
+// titledHTTPClient returns a client that names nib in the X-Title header when
+// baseURL is TrustedRouter's API, and nil (the default client) for any other
+// endpoint. It goes by host because the setup preset and the /endpoint template
+// save TrustedRouter as a plain OpenAI-compatible endpoint.
+func titledHTTPClient(baseURL string) *http.Client {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Host != "api.trustedrouter.com" {
+		return nil
+	}
+	return &http.Client{Transport: titleTransport{}}
+}
+
+type titleTransport struct{}
+
+func (titleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Title", "nib")
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // openAIEndpoint returns the base URL and key an OpenAI-compatible request for
