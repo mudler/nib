@@ -118,6 +118,27 @@ func TestListModelsDispatchesByProtocol(t *testing.T) {
 	}
 }
 
+func TestListModelsReadsTrustedRouterCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"anthropic/claude-opus-5.5","name":"Anthropic: Claude Opus 5.5","created":0,"context_length":1000000,"architecture":{"modality":"text+image->text","output_modalities":["text"]},"pricing":{"prompt":"0.00000422","completion":"0.0000211"},"per_request_limits":null,"supported_parameters":["tools","max_tokens"]},
+			{"id":"deepseek/deepseek-v4-flash","name":"DeepSeek: DeepSeek V4 Flash 0423","created":0,"context_length":1048576,"architecture":{"modality":"text->text","output_modalities":["text"]},"pricing":{"prompt":"0.00000009495","completion":"0.0000001899"},"per_request_limits":null,"supported_parameters":["tools","temperature"]}
+		]}`))
+	}))
+	defer srv.Close()
+
+	cfg := types.ModelProviderConfig{Provider: "trustedrouter", BaseURL: srv.URL + "/v1", APIKey: "test-key"}
+	got, err := ListModels(context.Background(), cfg, nil)
+	if err != nil || len(got) != 2 || got[0] != "anthropic/claude-opus-5.5" || got[1] != "deepseek/deepseek-v4-flash" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
 func TestListModelsWithoutListerIsErrNoModelList(t *testing.T) {
 	t.Setenv("AZURE_OPENAI_API_KEY", "az-key")
 	cfg := types.ModelProviderConfig{Provider: "azure", BaseURL: "https://example.openai.azure.com/openai/v1", Model: "gpt"}

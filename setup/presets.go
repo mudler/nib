@@ -24,6 +24,7 @@ func Presets() []Preset {
 		{Name: "Together AI", BaseURL: "https://api.together.xyz/v1", DefaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo", DefaultKey: "", KeyRequired: true},
 		{Name: "xAI (Grok)", BaseURL: "https://api.x.ai/v1", DefaultModel: "grok-3-mini", DefaultKey: "", KeyRequired: true},
 		{Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1", DefaultModel: "anthropic/claude-3.5-sonnet", DefaultKey: "", KeyRequired: true},
+		{Name: "TrustedRouter", BaseURL: "https://api.trustedrouter.com/v1", DefaultModel: "deepseek/deepseek-v4-flash", DefaultKey: "", KeyRequired: true},
 		{Name: "Mistral", BaseURL: "https://api.mistral.ai/v1", DefaultModel: "mistral-large-latest", DefaultKey: "", KeyRequired: true},
 		{Name: "Custom", BaseURL: "", DefaultModel: "", DefaultKey: "", KeyRequired: false},
 	}
