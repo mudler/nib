@@ -3,15 +3,18 @@ package llmprovider
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mudler/nib/auth"
 	"github.com/mudler/nib/codexapp"
 	"github.com/mudler/nib/provider"
 	"github.com/mudler/nib/types"
+	openai "github.com/sashabaranov/go-openai"
 )
 
 func TestNewSelectsProviders(t *testing.T) {
@@ -115,6 +118,69 @@ func TestListModelsDispatchesByProtocol(t *testing.T) {
 	// A native adapter without credentials reports that, not "no list".
 	if _, err := ListModels(ctx, types.ModelProviderConfig{Provider: "anthropic", BaseURL: srv.URL}, nil); err == nil || errors.Is(err, ErrNoModelList) {
 		t.Fatalf("anthropic without a key: err = %v, want a credentials error", err)
+	}
+}
+
+func TestListModelsReadsTrustedRouterCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"anthropic/claude-opus-5.5","name":"Anthropic: Claude Opus 5.5","created":0,"context_length":1000000,"architecture":{"modality":"text+image->text","output_modalities":["text"]},"pricing":{"prompt":"0.00000422","completion":"0.0000211"},"per_request_limits":null,"supported_parameters":["tools","max_tokens"]},
+			{"id":"deepseek/deepseek-v4-flash","name":"DeepSeek: DeepSeek V4 Flash 0423","created":0,"context_length":1048576,"architecture":{"modality":"text->text","output_modalities":["text"]},"pricing":{"prompt":"0.00000009495","completion":"0.0000001899"},"per_request_limits":null,"supported_parameters":["tools","temperature"]}
+		]}`))
+	}))
+	defer srv.Close()
+
+	cfg := types.ModelProviderConfig{Provider: "trustedrouter", BaseURL: srv.URL + "/v1", APIKey: "test-key"}
+	got, err := ListModels(context.Background(), cfg, nil)
+	if err != nil || len(got) != 2 || got[0] != "anthropic/claude-opus-5.5" || got[1] != "deepseek/deepseek-v4-flash" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestOnlyTrustedRouterRequestsCarryTitle(t *testing.T) {
+	var got http.Header
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		got = r.Header
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)),
+			Request:    r,
+		}, nil
+	})
+
+	for _, c := range []struct {
+		cfg  types.ModelProviderConfig
+		want string
+	}{
+		{types.ModelProviderConfig{Provider: "trustedrouter"}, "nib"},
+		{types.ModelProviderConfig{Provider: "openai", BaseURL: "https://api.trustedrouter.com/v1"}, "nib"},
+		{types.ModelProviderConfig{Provider: "trustedrouter", BaseURL: "http://localhost:8080/v1"}, ""},
+		{types.ModelProviderConfig{Provider: "openrouter"}, ""},
+	} {
+		c.cfg.Model, c.cfg.APIKey = "m", "test-key"
+		llm, err := New(c.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = nil
+		if _, _, err := llm.CreateChatCompletion(context.Background(), openai.ChatCompletionRequest{Model: "m"}); err != nil {
+			t.Fatal(err)
+		}
+		if title := got.Get("X-Title"); title != c.want || got.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("%s %s: X-Title = %q, want %q", c.cfg.Provider, c.cfg.BaseURL, title, c.want)
+		}
 	}
 }
 
