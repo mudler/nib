@@ -180,7 +180,9 @@ type CronRequest struct {
 
 // WaitRequest is a condition the agent wants to be woken for (wait_for tool).
 // Exactly one of Script, URL, Tool and Job is set. Tool, Arguments, Field,
-// Equals and Reason are set only when Callbacks.HostWaits is on. With
+// Equals and Reason are set only when Callbacks.HostWaits is on, and Items,
+// Where, WakeOn and the Until value "all" only when Callbacks.HostWaitAll is
+// on too. With
 // HostWaits, Script is set only when Callbacks.HostWaitScripts is on too, and
 // Job, Idle and the Until values "exit" and "stall" only when
 // Callbacks.HostWaitJobs is on.
@@ -207,6 +209,15 @@ type WaitRequest struct {
 	// value it must equal.
 	Field  string
 	Equals any
+	// Items, Where and WakeOn belong to Until == "all": every selected item
+	// of a list in the JSON output has Field equal to one of Equals (a value
+	// or a list). Items is the dot path of the list, empty when the output is
+	// the list. Where maps an item field to a value or a list of values and
+	// selects the items that count. WakeOn is a value or a list of values of
+	// Field that end the wait at once, with the condition not met.
+	Items  string
+	Where  map[string]any
+	WakeOn any
 	// Reason is one short line about what is awaited, for the person.
 	Reason string
 	// Pattern is the regular expression of Until == "match".
@@ -350,6 +361,9 @@ type Callbacks struct {
 	// check. See watch.Result.Exited and watch.UntilStall. It has no effect
 	// without HostWaits.
 	HostWaitJobs bool
+	// HostWaitAll lets wait_for take until=all with items, where and wake_on,
+	// which the host evaluates. It has no effect without HostWaits.
+	HostWaitAll bool
 	// OnWaitAgents answers wait_agents when the sub-agents are the host's, not
 	// nib's own. It blocks for at most the timeout and returns the statuses.
 	// Without it wait_agents reads nib's own sub-agents.

@@ -43,7 +43,7 @@ func TestHostWaitForRefusesBadSources(t *testing.T) {
 }
 
 func TestHostWaitSchemasAreObjectsWithTheHostFields(t *testing.T) {
-	def := hostWaitForToolDefinition(func(WaitRequest) string { return "" }, false, false).Tool()
+	def := hostWaitForToolDefinition(func(WaitRequest) string { return "" }, false, false, false).Tool()
 	b, _ := json.Marshal(def.Function.Parameters)
 	for _, want := range []string{`"tool"`, `"json_equals"`, `"field"`} {
 		if !strings.Contains(string(b), want) {
@@ -167,7 +167,7 @@ func TestHostWaitForScriptsValidatesTheSource(t *testing.T) {
 }
 
 func TestHostWaitForScriptSchema(t *testing.T) {
-	def := hostWaitForToolDefinition(func(WaitRequest) string { return "" }, true, false).Tool()
+	def := hostWaitForToolDefinition(func(WaitRequest) string { return "" }, true, false, false).Tool()
 	b, _ := json.Marshal(def.Function.Parameters)
 	for _, want := range []string{`"script"`, `"exit_zero"`, `"json_equals"`, `"tool"`} {
 		if !strings.Contains(string(b), want) {
@@ -186,7 +186,7 @@ func jobTool(scripts bool) (*hostWaitForTool, *WaitRequest) {
 
 func TestHostWaitJobsSchemaOnAndOff(t *testing.T) {
 	arm := func(WaitRequest) string { return "" }
-	on, _ := json.Marshal(hostWaitForToolDefinition(arm, false, true).Tool().Function.Parameters)
+	on, _ := json.Marshal(hostWaitForToolDefinition(arm, false, true, false).Tool().Function.Parameters)
 	for _, want := range []string{`"job"`, `"idle"`, `"exit"`, `"stall"`, `"json_equals"`} {
 		if !strings.Contains(string(on), want) {
 			t.Errorf("schema lacks %s: %s", want, on)
@@ -195,31 +195,31 @@ func TestHostWaitJobsSchemaOnAndOff(t *testing.T) {
 	if strings.Contains(string(on), `"script"`) || strings.Contains(string(on), `exit_zero`) {
 		t.Errorf("jobs without scripts offers a script: %s", on)
 	}
-	both, _ := json.Marshal(hostWaitForToolDefinition(arm, true, true).Tool().Function.Parameters)
+	both, _ := json.Marshal(hostWaitForToolDefinition(arm, true, true, false).Tool().Function.Parameters)
 	if !strings.Contains(string(both), `"exit_zero"`) || !strings.Contains(string(both), `"stall"`) {
 		t.Errorf("scripts and jobs: %s", both)
 	}
-	desc := hostWaitForToolDefinition(arm, false, true).Tool().Function.Description
+	desc := hostWaitForToolDefinition(arm, false, true, false).Tool().Function.Description
 	if !strings.Contains(desc, "background job") || !strings.Contains(desc, "until=stall") {
 		t.Errorf("description: %s", desc)
 	}
 	for _, scripts := range []bool{false, true} {
-		off, _ := json.Marshal(hostWaitForToolDefinition(arm, scripts, false).Tool().Function.Parameters)
+		off, _ := json.Marshal(hostWaitForToolDefinition(arm, scripts, false, false).Tool().Function.Parameters)
 		for _, bad := range []string{`"job"`, `"idle"`, `"stall"`, `"exit"`} {
 			if strings.Contains(string(off), bad) {
 				t.Errorf("flag off (scripts %v) leaks %s", scripts, bad)
 			}
 		}
-		d := hostWaitForToolDefinition(arm, scripts, false).Tool().Function.Description
+		d := hostWaitForToolDefinition(arm, scripts, false, false).Tool().Function.Description
 		if strings.Contains(d, "job you started") {
 			t.Errorf("flag off description mentions jobs: %s", d)
 		}
 	}
 	// Schema and description are byte-identical to the old constants.
-	if d := hostWaitForToolDefinition(arm, false, false).Tool().Function.Description; d != hostWaitForDescription {
+	if d := hostWaitForToolDefinition(arm, false, false, false).Tool().Function.Description; d != hostWaitForDescription {
 		t.Error("flag-off description changed")
 	}
-	if d := hostWaitForToolDefinition(arm, true, false).Tool().Function.Description; d != hostWaitForScriptDescription {
+	if d := hostWaitForToolDefinition(arm, true, false, false).Tool().Function.Description; d != hostWaitForScriptDescription {
 		t.Error("flag-off script description changed")
 	}
 	for _, p := range []map[string]any{hostWaitForSchema, hostWaitForScriptSchema} {
@@ -303,5 +303,48 @@ func TestHostWaitJobsValidation(t *testing.T) {
 	tool.Run(map[string]any{"script": "ls", "until": "exit_zero", "then": "x"})
 	if got.Script != "ls" || got.Until != "exit_zero" {
 		t.Errorf("%+v", *got)
+	}
+}
+
+func TestHostWaitForUntilAll(t *testing.T) {
+	var got WaitRequest
+	tool := &hostWaitForTool{all: true, arm: func(r WaitRequest) string { got = r; return "armed" }}
+	out, _, _ := tool.Run(map[string]any{
+		"tool": "list_jobs", "until": "all", "items": "jobs", "where": map[string]any{"id": []any{"a", "b"}},
+		"field": "status", "equals": []any{"completed"}, "wake_on": []any{"failed"}, "then": "tell me",
+	})
+	if out != "armed" || got.Items != "jobs" || got.Where["id"] == nil || got.Equals == nil || got.WakeOn == nil {
+		t.Fatalf("out %q req %+v", out, got)
+	}
+	// Empty optional arguments of another condition are not a refusal.
+	if out, _, _ := tool.Run(map[string]any{"url": "http://x", "where": map[string]any{}, "wake_on": []any{}, "items": "", "then": "t"}); out != "armed" {
+		t.Errorf("empty arguments refused: %q", out)
+	}
+	for name, args := range map[string]map[string]any{
+		"no field":          {"tool": "a", "until": "all", "equals": "x", "then": "t"},
+		"no equals":         {"tool": "a", "until": "all", "field": "status", "equals": []any{}, "then": "t"},
+		"where not object":  {"tool": "a", "until": "all", "field": "s", "equals": "x", "where": "id=1", "then": "t"},
+		"where with change": {"tool": "a", "where": map[string]any{"id": "1"}, "then": "t"},
+	} {
+		if out, _, _ := tool.Run(args); out == "armed" || out == "" {
+			t.Errorf("%s: no refusal (%q)", name, out)
+		}
+	}
+}
+
+func TestHostWaitForOffersAllOnlyToAHostThatEvaluatesIt(t *testing.T) {
+	arm := func(WaitRequest) string { t.Fatal("armed"); return "" }
+	for _, all := range []bool{false, true} {
+		def := hostWaitForToolDefinition(arm, false, false, all).Tool()
+		b, _ := json.Marshal(def.Function.Parameters)
+		for _, want := range []string{`"all"`, `"wake_on"`, `"where"`, `"items"`} {
+			if strings.Contains(string(b), want) != all {
+				t.Errorf("all=%v: %s in schema: %s", all, want, b)
+			}
+		}
+	}
+	tool := &hostWaitForTool{arm: arm}
+	if out, _, _ := tool.Run(map[string]any{"tool": "a", "until": "all", "then": "t"}); !strings.Contains(out, "Unknown until") {
+		t.Errorf("out %q", out)
 	}
 }

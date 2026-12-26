@@ -654,6 +654,14 @@ a `Result` with `Exited`, `ExitCode` and `Idle`, with `Source{Job: id}`, and a `
 judges `UntilExit` and `UntilStall`. A job that has exited never stalls: the wait ends
 as `exited`. Without `HostWaitJobs` the schema and the refusals are unchanged.
 
+A host that sets `Callbacks.HostWaitAll` (with `HostWaits`) also offers `until=all`,
+for several downloads or jobs that one tool lists: every selected item of the list at
+`items` has `field` equal to one of `equals`. `where` selects the items and `wake_on`
+names values that end the wait at once. `WaitRequest` carries `Items`, `Where`,
+`Field`, `Equals` and `WakeOn`, and the host evaluates them. A `change` wait fires on
+any difference, including progress counters, speeds and timestamps, so it is wrong
+for watching progress.
+
 ### `/goal` — keep going until a goal is met
 
 - `/goal <text>` — set a goal. nib keeps working until the model calls

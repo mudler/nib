@@ -100,11 +100,11 @@ func waitForToolDefinition(arm func(WaitRequest) string) cogito.ToolDefinitionIn
 // checks (Callbacks.HostWaits). It has no script and no time defaults: the
 // host knows what it allows. A host that also runs scripts
 // (Callbacks.HostWaitScripts) gets hostWaitForScriptSchema.
-var hostWaitForSchema = buildHostWaitForSchema(false, false)
+var hostWaitForSchema = buildHostWaitForSchema(false, false, false)
 
 // hostWaitForScriptSchema is hostWaitForSchema with the script source and the
 // exit_zero condition.
-var hostWaitForScriptSchema = buildHostWaitForSchema(true, false)
+var hostWaitForScriptSchema = buildHostWaitForSchema(true, false, false)
 
 // Bounds of the idle time of until=stall (Callbacks.HostWaitJobs).
 const (
@@ -113,9 +113,9 @@ const (
 	waitForMaxIdle     = 3600
 )
 
-func buildHostWaitForSchema(scripts, jobs bool) map[string]any {
+func buildHostWaitForSchema(scripts, jobs, all bool) map[string]any {
 	until := []string{"change", "match", "json_equals"}
-	untilDesc := "change (default) = the output differs from the first check; match = the output matches the regular expression in pattern; json_equals = the JSON field of the output equals the value."
+	untilDesc := "change (default) = the output differs from the first check in ANY way, including progress counters, speeds and timestamps, so it is wrong for watching progress; match = the output matches the regular expression in pattern; json_equals = the JSON field of the output equals the value."
 	if scripts {
 		until = append(until, "exit_zero")
 		untilDesc += " exit_zero = the script exits with status 0 (script only). A non-zero exit is not an error: it is part of the observation, and the wait goes on."
@@ -124,14 +124,22 @@ func buildHostWaitForSchema(scripts, jobs bool) map[string]any {
 		until = append(until, "exit", "stall")
 		untilDesc += " exit = the background job has exited; the wake-up carries its exit code and the tail of its output (job only). stall = the job is still running but has written no output for idle seconds (job only). For a job, match looks at the output the job wrote since the last check."
 	}
+	fieldDesc := "For json_equals: the field of the JSON output, with dots for depth and numbers for list items, such as items.0.status."
+	equalsDesc := "For json_equals: the value the field must equal, such as \"done\"."
+	if all {
+		until = append(until, "all")
+		untilDesc += " all = every selected item of a list in the JSON output has field equal to one of equals. Use it for several downloads or jobs at once, or for any list whose items finish one by one."
+		fieldDesc += " For all: the field of each item, such as status."
+		equalsDesc += " For all: a value or a list of values, any of which counts."
+	}
 	props := map[string]any{
 		"tool":             map[string]any{"type": "string", "description": "Name of a read-only tool of this session to poll, such as one that lists downloads."},
 		"arguments":        map[string]any{"type": "object", "description": "The fixed arguments of that tool."},
 		"url":              map[string]any{"type": "string", "description": "An http or https address to poll instead of a tool."},
 		"until":            map[string]any{"type": "string", "enum": until, "description": untilDesc},
 		"pattern":          map[string]any{"type": "string", "description": "For match: a regular expression the output must match."},
-		"field":            map[string]any{"type": "string", "description": "For json_equals: the field of the JSON output, with dots for depth and numbers for list items, such as items.0.status."},
-		"equals":           map[string]any{"description": "For json_equals: the value the field must equal, such as \"done\"."},
+		"field":            map[string]any{"type": "string", "description": fieldDesc},
+		"equals":           map[string]any{"description": equalsDesc},
 		"interval_seconds": map[string]any{"type": "integer", "description": "Seconds between checks. The host sets a minimum."},
 		"timeout_seconds":  map[string]any{"type": "integer", "description": "Give up after this many seconds. You are woken at the timeout too."},
 		"max_errors":       map[string]any{"type": "integer", "minimum": 1, "description": "End the wait after this many failed checks in a row."},
@@ -140,6 +148,11 @@ func buildHostWaitForSchema(scripts, jobs bool) map[string]any {
 	}
 	if scripts {
 		props["script"] = map[string]any{"type": "string", "description": "A shell command to poll instead of a tool or a url. Its standard output is the observed value, and its exit status is observed too. A command that exits with a non-zero status is not a failed check."}
+	}
+	if all {
+		props["items"] = map[string]any{"type": "string", "description": "For all: the field of the JSON output that holds the list, with dots for depth, such as items. Leave it out when the output itself is the list."}
+		props["where"] = map[string]any{"type": "object", "description": "For all: which items count. An object of item field to a value or a list of values, such as {\"id\": [\"a1\", \"b2\"]}. Leave it out to count every item. Each listed value must be in the list; you are woken if one that was there disappears."}
+		props["wake_on"] = map[string]any{"description": "For all: a value or a list of values of field that wake you at once when any selected item has one, such as \"failed\"."}
 	}
 	if jobs {
 		props["job"] = map[string]any{"type": "string", "description": "The id of a background job you started earlier with the job tool, to watch instead of a tool, a url or a script. Use it to wait for that job to exit, for a pattern in its output, or for it to stall."}
@@ -160,6 +173,9 @@ const hostWaitForScriptDescription = "Wait for something to happen without spend
 	"You are woken when the condition holds, when the source fails max_errors checks in a row, or when the timeout passes; the wake-up text says plainly when the condition was NOT met. " +
 	"End your turn after you arm it. The person sees the wait and can stop it."
 
+const hostWaitForAllDescription = " To wait for several downloads or jobs that one tool lists, use until=all with items, field and equals, and where to choose them, instead of one wait for each. " +
+	"Do not use change to watch progress: it fires on ANY difference, including progress counters, speeds and timestamps."
+
 const hostWaitForJobDescription = " A background job you started earlier can be the source too: use job with until=exit to be woken when it exits, with until=match for a pattern in its output, or with until=stall to be woken when it is still running but has written nothing for a while."
 
 // hostWaitForTool is wait_for for a host that runs its own checks. scripts is
@@ -169,6 +185,7 @@ type hostWaitForTool struct {
 	arm     func(WaitRequest) string
 	scripts bool
 	jobs    bool
+	all     bool
 }
 
 func (t *hostWaitForTool) Run(args map[string]any) (string, any, error) {
@@ -188,6 +205,24 @@ func (t *hostWaitForTool) Run(args map[string]any) (string, any, error) {
 		MaxErrors:       num("max_errors"),
 	}
 	req.Arguments, _ = args["arguments"].(map[string]any)
+	if t.all {
+		req.Items = str("items")
+		if w, ok := args["where"].(map[string]any); ok && len(w) > 0 {
+			req.Where = w
+		} else if !ok && !emptyArg(args["where"]) {
+			return "where must be an object of item field to a value or a list of values.", nil, nil
+		}
+		if !emptyArg(args["wake_on"]) {
+			req.WakeOn = args["wake_on"]
+		}
+		if req.Until == "all" {
+			if req.Field == "" || emptyArg(req.Equals) {
+				return "until=all needs field and equals.", nil, nil
+			}
+		} else if req.Items != "" || req.Where != nil || req.WakeOn != nil {
+			return "items, where and wake_on are only for until=all.", nil, nil
+		}
+	}
 	req.Script = str("script")
 	if t.jobs {
 		req.Job = str("job")
@@ -218,17 +253,18 @@ func (t *hostWaitForTool) Run(args map[string]any) (string, any, error) {
 			return "wait_for takes one of tool, url or script, not several.", nil, nil
 		}
 	}
-	switch req.Until {
-	case "", "change", "match", "json_equals":
-	case "exit_zero":
+	switch {
+	case req.Until == "", req.Until == "change", req.Until == "match", req.Until == "json_equals", req.Until == "all" && t.all:
+	case req.Until == "exit_zero":
 		if !t.scripts || req.Script == "" {
 			return "until=exit_zero needs a script to check.", nil, nil
 		}
 	default:
+		names := []string{"change", "match", "json_equals"}
 		if t.scripts {
-			return fmt.Sprintf("Unknown until %q: use change, match, json_equals or exit_zero.", req.Until), nil, nil
+			names = append(names, "exit_zero")
 		}
-		return fmt.Sprintf("Unknown until %q: use change, match or json_equals.", req.Until), nil, nil
+		return unknownUntil(req.Until, names, t.all), nil, nil
 	}
 	if req.Then == "" {
 		return "wait_for needs then: say what to do when the wait ends.", nil, nil
@@ -259,22 +295,27 @@ func (t *hostWaitForTool) runJobs(req WaitRequest) (string, any, error) {
 	if n > 1 {
 		return fmt.Sprintf("wait_for takes one of %s, not several.", names), nil, nil
 	}
-	known := "change, match, json_equals, exit or stall"
+	known := []string{"change", "match", "json_equals"}
 	if t.scripts {
-		known = "change, match, json_equals, exit_zero, exit or stall"
+		known = append(known, "exit_zero")
 	}
-	switch req.Until {
-	case "", "change", "match", "json_equals":
-	case "exit_zero":
+	known = append(known, "exit", "stall")
+	switch {
+	case req.Until == "", req.Until == "change", req.Until == "match", req.Until == "json_equals":
+	case req.Until == "all" && t.all:
+		if req.Job != "" {
+			return "until=all needs a tool, a url or a script that returns a list, not a job.", nil, nil
+		}
+	case req.Until == "exit_zero":
 		if !t.scripts || req.Script == "" {
 			return "until=exit_zero needs a script to check.", nil, nil
 		}
-	case "exit", "stall":
+	case req.Until == "exit", req.Until == "stall":
 		if req.Job == "" {
 			return fmt.Sprintf("until=%s needs a job to check.", req.Until), nil, nil
 		}
 	default:
-		return fmt.Sprintf("Unknown until %q: use %s.", req.Until, known), nil, nil
+		return unknownUntil(req.Until, known, t.all), nil, nil
 	}
 	if req.Idle != 0 && req.Until != "stall" {
 		return "idle is only for until=stall on a job.", nil, nil
@@ -293,21 +334,54 @@ func (t *hostWaitForTool) runJobs(req WaitRequest) (string, any, error) {
 	return t.arm(req), nil, nil
 }
 
+// unknownUntil is the refusal of an until value the host does not offer.
+func unknownUntil(got string, names []string, all bool) string {
+	if all {
+		names = append(names, "all")
+	}
+	last := len(names) - 1
+	return fmt.Sprintf("Unknown until %q: use %s or %s.", got, strings.Join(names[:last], ", "), names[last])
+}
+
+// emptyArg reports whether the model left an optional argument empty.
+func emptyArg(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(x) == ""
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
+}
+
 // hostWaitForToolDefinition builds wait_for for a host. scripts offers the
 // script source and the exit_zero condition. jobs offers the job source and
-// the exit and stall conditions.
-func hostWaitForToolDefinition(arm func(WaitRequest) string, scripts, jobs bool) cogito.ToolDefinitionInterface {
-	if jobs {
-		desc := hostWaitForDescription
-		if scripts {
-			desc = hostWaitForScriptDescription
-		}
-		return cogito.NewToolDefinition[map[string]any](&hostWaitForTool{arm: arm, scripts: scripts, jobs: true}, buildHostWaitForSchema(scripts, true), "wait_for", desc+hostWaitForJobDescription)
-	}
+// the exit and stall conditions. all offers the all condition.
+func hostWaitForToolDefinition(arm func(WaitRequest) string, scripts, jobs, all bool) cogito.ToolDefinitionInterface {
+	desc := hostWaitForDescription
 	if scripts {
-		return cogito.NewToolDefinition[map[string]any](&hostWaitForTool{arm: arm, scripts: true}, hostWaitForScriptSchema, "wait_for", hostWaitForScriptDescription)
+		desc = hostWaitForScriptDescription
 	}
-	return cogito.NewToolDefinition[map[string]any](&hostWaitForTool{arm: arm}, hostWaitForSchema, "wait_for", hostWaitForDescription)
+	if jobs {
+		desc += hostWaitForJobDescription
+	}
+	if all {
+		desc += hostWaitForAllDescription
+	}
+	var schema map[string]any
+	switch {
+	case jobs || all:
+		schema = buildHostWaitForSchema(scripts, jobs, all)
+	case scripts:
+		schema = hostWaitForScriptSchema
+	default:
+		schema = hostWaitForSchema
+	}
+	return cogito.NewToolDefinition[map[string]any](&hostWaitForTool{arm: arm, scripts: scripts, jobs: jobs, all: all}, schema, "wait_for", desc)
 }
 
 // numArg reads a number argument. The tool loop decodes numbers as
