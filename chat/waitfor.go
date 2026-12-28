@@ -205,22 +205,45 @@ func (t *hostWaitForTool) Run(args map[string]any) (string, any, error) {
 		MaxErrors:       num("max_errors"),
 	}
 	req.Arguments, _ = args["arguments"].(map[string]any)
+	req.Until = strings.ToLower(req.Until)
 	if t.all {
 		req.Items = str("items")
-		if w, ok := args["where"].(map[string]any); ok && len(w) > 0 {
+		if placeholderArg(req.Items) {
+			req.Items = ""
+		}
+		var setArgs []string
+		if req.Items != "" {
+			setArgs = append(setArgs, "items")
+		}
+		if w, ok := args["where"].(map[string]any); ok && !placeholderArg(w) {
 			req.Where = w
-		} else if !ok && !emptyArg(args["where"]) {
+			setArgs = append(setArgs, "where")
+		} else if !ok && !placeholderArg(args["where"]) {
 			return "where must be an object of item field to a value or a list of values.", nil, nil
 		}
-		if !emptyArg(args["wake_on"]) {
+		if !placeholderArg(args["wake_on"]) {
 			req.WakeOn = args["wake_on"]
+			setArgs = append(setArgs, "wake_on")
+		}
+		// The model named the list and the field to watch but left until out:
+		// it means until=all.
+		if req.Until == "" && len(setArgs) > 0 && req.Field != "" && !emptyArg(req.Equals) {
+			req.Until = "all"
 		}
 		if req.Until == "all" {
 			if req.Field == "" || emptyArg(req.Equals) {
 				return "until=all needs field and equals.", nil, nil
 			}
-		} else if req.Items != "" || req.Where != nil || req.WakeOn != nil {
-			return "items, where and wake_on are only for until=all.", nil, nil
+		} else if len(setArgs) > 0 {
+			got := fmt.Sprintf("until is %q", req.Until)
+			if req.Until == "" {
+				got = "until is not set"
+			}
+			verb := "is"
+			if len(setArgs) > 1 {
+				verb = "are"
+			}
+			return fmt.Sprintf("%s %s set but %s. Set until=all, or remove %s.", strings.Join(setArgs, ", "), verb, got, strings.Join(setArgs, ", ")), nil, nil
 		}
 	}
 	req.Script = str("script")
@@ -354,6 +377,48 @@ func emptyArg(v any) bool {
 		return len(x) == 0
 	case map[string]any:
 		return len(x) == 0
+	}
+	return false
+}
+
+// placeholderArg reports whether an optional argument holds nothing a model
+// meant: it is empty, or a placeholder such as false, 0, "none" or "null", or
+// a list or object made only of such values.
+func placeholderArg(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !x
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "", "none", "null", "nil", "n/a":
+			return true
+		}
+		return false
+	case []any:
+		for _, e := range x {
+			if !placeholderArg(e) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		for _, e := range x {
+			if !placeholderArg(e) {
+				return false
+			}
+		}
+		return true
+	case json.Number:
+		f, err := x.Float64()
+		return err == nil && f == 0
+	case float64:
+		return x == 0
+	case int:
+		return x == 0
+	case int64:
+		return x == 0
 	}
 	return false
 }

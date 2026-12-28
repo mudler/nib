@@ -348,3 +348,61 @@ func TestHostWaitForOffersAllOnlyToAHostThatEvaluatesIt(t *testing.T) {
 		t.Errorf("out %q", out)
 	}
 }
+
+func TestHostWaitForAllArgsOnlyForUntilAll(t *testing.T) {
+	base := func(m map[string]any) map[string]any {
+		m["tool"] = "downloads"
+		m["then"] = "report"
+		return m
+	}
+	eq := []any{"done"}
+	cases := []struct {
+		name      string
+		args      map[string]any
+		armed     bool
+		until     string
+		refuseHas []string
+	}{
+		{"All capitalised", base(map[string]any{"until": "All", "items": "items", "field": "status", "equals": eq}), true, "all", nil},
+		{"ALL padded", base(map[string]any{"until": " ALL ", "wake_on": "failed", "field": "status", "equals": eq}), true, "all", nil},
+		{"until omitted infers all", base(map[string]any{"items": "items", "field": "status", "equals": eq}), true, "all", nil},
+		{"until omitted wake_on infers all", base(map[string]any{"wake_on": []any{"failed"}, "field": "status", "equals": eq}), true, "all", nil},
+		{"until omitted where infers all", base(map[string]any{"where": map[string]any{"id": []any{"a"}}, "field": "status", "equals": eq}), true, "all", nil},
+		{"wake_on false", base(map[string]any{"until": "change", "wake_on": false}), true, "change", nil},
+		{"wake_on zero", base(map[string]any{"until": "change", "wake_on": float64(0)}), true, "change", nil},
+		{"wake_on none", base(map[string]any{"until": "change", "wake_on": "none"}), true, "change", nil},
+		{"wake_on null string", base(map[string]any{"until": "change", "wake_on": "null"}), true, "change", nil},
+		{"wake_on empty strings", base(map[string]any{"until": "change", "wake_on": []any{""}}), true, "change", nil},
+		{"where empty value", base(map[string]any{"until": "change", "where": map[string]any{"id": ""}}), true, "change", nil},
+		{"where empty list", base(map[string]any{"until": "change", "where": map[string]any{"id": []any{}}}), true, "change", nil},
+		{"items none", base(map[string]any{"until": "change", "items": "none"}), true, "change", nil},
+		{"wake_on with change", base(map[string]any{"until": "change", "wake_on": "failed"}), false, "", []string{"wake_on is set", `until is "change"`, "until=all", "remove wake_on"}},
+		{"two args named", base(map[string]any{"until": "match", "pattern": "x", "items": "items", "where": map[string]any{"id": "a"}}), false, "", []string{"items, where are set", `until is "match"`}},
+		{"until omitted without field", base(map[string]any{"wake_on": "failed"}), false, "", []string{"wake_on is set", "until is not set"}},
+	}
+	for _, tc := range cases {
+		var got WaitRequest
+		armed := false
+		tool := &hostWaitForTool{all: true, arm: func(r WaitRequest) string { got = r; armed = true; return "armed" }}
+		out, _, err := tool.Run(tc.args)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if armed != tc.armed {
+			t.Fatalf("%s: armed=%v, want %v (%q)", tc.name, armed, tc.armed, out)
+		}
+		if tc.armed {
+			if got.Until != tc.until {
+				t.Errorf("%s: until %q, want %q", tc.name, got.Until, tc.until)
+			}
+			if tc.until != "all" && (got.Items != "" || got.Where != nil || got.WakeOn != nil) {
+				t.Errorf("%s: placeholders leaked into the request: %+v", tc.name, got)
+			}
+		}
+		for _, s := range tc.refuseHas {
+			if !strings.Contains(out, s) {
+				t.Errorf("%s: refusal %q lacks %q", tc.name, out, s)
+			}
+		}
+	}
+}
