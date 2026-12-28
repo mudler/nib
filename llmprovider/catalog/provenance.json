@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/can1357/oh-my-pi",
   "path": "packages/catalog/src/models.json",
-  "revision": "9319b0b3074e2198f5f20db153643109fd01cc29",
-  "sha256": "d421c473be613f4e61a2d90557a77596e2e6cb4098658323c4e24e0b304628e0",
+  "revision": "e9a492a637c83cf7dbb722b24f888af8b4cf7609",
+  "sha256": "f05c2b65a1a789b4fc88e35fb127da5f835754f62da6d5021594f421fb45a1d3",
   "validationVersion": 1
 }
