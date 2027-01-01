@@ -53,8 +53,8 @@ func (s *Session) basicCompact(ctx context.Context) error {
 	}
 
 	marker := basicCompactMarker
-	if uri := s.spillCompactionHead(renderMessages(head)); uri != "" {
-		marker += " Full history available at " + uri + "."
+	if artifact := s.spillCompactionHead(renderMessages(head)); artifact != "" {
+		marker += " Full history available at " + artifact + "."
 	}
 	marker += " User messages are preserved verbatim."
 

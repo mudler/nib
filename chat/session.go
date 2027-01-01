@@ -57,6 +57,7 @@ type Session struct {
 	cfgClients          map[string]*mcp.ClientSession // config/plugin MCP servers, by name
 	cfgServers          map[string]types.MCPServer    // desired set, for diffing
 	skillsClient        *mcp.ClientSession            // the load_skill server
+	artifactClient      *mcp.ClientSession            // the server of the artifact tools; nil when nib's filesystem server covers them
 	// historyMu guards the parallel conversation state — fragment (the real
 	// model context handed to cogito) and messages (the {role,content} log
 	// surfaced to the UI). SendMessage mutates both as a turn progresses; the
@@ -323,6 +324,12 @@ type Session struct {
 	// tool result exceeds the spill threshold, the full output is saved here
 	// and the model gets a head+tail slice plus an artifact://N reference.
 	artifacts *wizmcp.ArtifactStore
+	// replacedTools are the artifact tools that another server offers under
+	// the same name; guarded by provenanceMu.
+	replacedTools map[string]bool
+	// artifactToolsListed is whether a run was offered the tools of
+	// artifactClient.
+	artifactToolsListed atomic.Bool
 	// resumed is whether the session was seeded from a recorded one, which
 	// tells UseArtifactStore to replace the shared store's contents.
 	resumed bool
@@ -763,6 +770,7 @@ func NewSession(ctx context.Context, cfg types.Config, callbacks Callbacks, tran
 	for _, name := range cfg.BuiltinTools {
 		s.toolAllow[name] = true
 	}
+	s.startArtifactServer()
 	s.cls.Store(smallClassifier)
 	if err := validateAutoApprove(cfg.AutoApprove); err != nil {
 		s.configErrs = append(s.configErrs, err)
@@ -926,7 +934,7 @@ func (s *Session) decideToolCallForTurn(req ToolCallRequest, turn *turnApproval)
 	// Turn-wide and narrower grants cannot silently widen trust granted by
 	// external text. PreToolUse hooks still run in yolo mode below.
 	externallyInfluenced := len(req.ExternalSources) > 0 &&
-		!IsReadOnly(req.Name, req.Arguments, s.readOnlyCommands)
+		!s.isReadOnly(req)
 	if externallyInfluenced && !s.autoApprove.Load() {
 		note := fmt.Sprintf("Security: this action follows %d untrusted external source(s); review it independently. Turn-wide and narrower grants do not bypass this boundary.", len(req.ExternalSources))
 		if req.Reasoning != "" {
@@ -988,7 +996,7 @@ func (s *Session) decideToolCallForTurn(req ToolCallRequest, turn *turnApproval)
 	// classify mode is prompt mode with a classifier in front of the prompt.
 	mode := s.currentApprovalMode().OrDefault()
 	if (mode == types.ApprovalPrompt || mode == types.ApprovalClassify) &&
-		IsReadOnly(req.Name, req.Arguments, s.readOnlyCommands) {
+		s.isReadOnly(req) {
 		return cogito.ToolCallDecision{Approved: true}
 	}
 	// The classifier can only spare the user a prompt: a call it does not
@@ -1897,6 +1905,10 @@ func (s *Session) mcpToolFilter() func(*mcp.ClientSession, string) bool {
 		cfgSessions[sess] = true
 	}
 	return func(sess *mcp.ClientSession, name string) bool {
+		if s.artifactClient != nil && sess == s.artifactClient {
+			return true // it lists only what this session offers
+		}
+		s.noteArtifactToolOwner(sess, name)
 		if s.hostClients[sess] {
 			return true
 		}
@@ -2395,7 +2407,13 @@ func (s *Session) toolOptions(turnCtx context.Context, goal, mainModel string) [
 	// allowlist too, but never MCP servers the user explicitly configured. The
 	// filter is also the point where configured MCP tool names are registered as
 	// external provenance sources, so install it even when the allowlist is empty.
-	opts = append(opts, cogito.WithMCPToolFilter(s.mcpToolFilter()))
+	filter := s.mcpToolFilter()
+	opts = append(opts, cogito.WithMCPToolFilter(func(sess *mcp.ClientSession, name string) bool {
+		if sess == s.artifactClient {
+			s.artifactToolsListed.Store(true)
+		}
+		return filter(sess, name)
+	}))
 
 	return opts
 }
@@ -3462,6 +3480,9 @@ func (s *Session) allClients() []*mcp.ClientSession {
 	for _, name := range slices.Sorted(maps.Keys(s.cfgClients)) {
 		out = append(out, s.cfgClients[name])
 	}
+	if s.artifactClient != nil {
+		out = append(out, s.artifactClient)
+	}
 	return out
 }
 
@@ -3477,6 +3498,11 @@ func (s *Session) ReconcileMCPServers(desired map[string]types.MCPServer) error 
 			delete(s.cfgClients, name)
 			delete(s.cfgServers, name)
 			s.invalidateSchemaCosts()
+			// The closed server may be the one that replaced an artifact
+			// tool. The next tool listing records the ones that still do.
+			s.provenanceMu.Lock()
+			s.replacedTools = nil
+			s.provenanceMu.Unlock()
 		}
 	}
 	for name, srv := range desired {
@@ -3657,6 +3683,9 @@ func (s *Session) Close() error {
 	}
 	if s.skillsClient != nil {
 		_ = s.skillsClient.Close()
+	}
+	if s.artifactClient != nil {
+		_ = s.artifactClient.Close()
 	}
 	for _, c := range s.cfgClients {
 		_ = c.Close()

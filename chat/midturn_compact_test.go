@@ -31,6 +31,7 @@ const (
 type midTurnRequest struct {
 	summary bool
 	msgs    []openai.ChatCompletionMessage
+	tools   []string
 }
 
 // tokens is the byte/4 size of the request's messages, the same estimate the
@@ -113,7 +114,7 @@ func (b *midTurnBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	b.mu.Lock()
-	b.reqs = append(b.reqs, midTurnRequest{summary: summary, msgs: req.Messages})
+	b.reqs = append(b.reqs, midTurnRequest{summary: summary, msgs: req.Messages, tools: toolNames(req.Tools)})
 	msg := map[string]any{"role": "assistant"}
 	finish := "stop"
 	switch {

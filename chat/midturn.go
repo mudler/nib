@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 
 	"github.com/mudler/cogito"
 	"github.com/mudler/xlog"
@@ -40,6 +41,9 @@ type turnCompactor struct {
 	covered     int
 	last        openai.ChatCompletionMessage
 	replacement []openai.ChatCompletionMessage
+	// plain is the summary message, the last of replacement, without the
+	// artifact it refers to (see withoutUnreadablePointer).
+	plain openai.ChatCompletionMessage
 
 	// sent is the byte/4 size of the messages of the last request.
 	sent int
@@ -97,7 +101,27 @@ func (c *turnCompactor) manipulate(msgs []openai.ChatCompletionMessage) []openai
 	if !c.failed && c.s.shouldCompactNow(estimateTokens(out)+overhead) && !c.s.autoCompactBlocked(lastUserTokens(out)) {
 		out = c.compact(msgs, out, base, repl, overhead)
 	}
+	out = c.withoutUnreadablePointer(out)
 	c.sent = estimateTokens(out)
+	return out
+}
+
+// withoutUnreadablePointer returns out with the plain summary when the run has
+// not been offered the artifact tools yet. cogito lists the tools before it
+// builds the request, so the request in which the first compaction runs goes
+// out without them, and a call to a tool that is not offered fails the turn.
+// The next request has the tools and the full summary. The tool list changes
+// there anyway, so the second change costs no extra prompt cache.
+func (c *turnCompactor) withoutUnreadablePointer(out []openai.ChatCompletionMessage) []openai.ChatCompletionMessage {
+	if c.s.artifactClient == nil || c.s.artifactToolsListed.Load() || len(c.replacement) == 0 {
+		return out
+	}
+	i := len(c.replacement) - 1
+	if len(out) <= i || !sameMessage(out[i], c.replacement[i]) {
+		return out
+	}
+	out = slices.Clone(out)
+	out[i] = c.plain
 	return out
 }
 
@@ -164,7 +188,7 @@ func (c *turnCompactor) compact(msgs, out []openai.ChatCompletionMessage, base, 
 	}
 	// Save the head actually summarized as a compaction artifact, the same
 	// as the end-of-turn path, so nothing is lost to the lossy summary.
-	artifactURI := c.s.spillCompactionHead(renderMessages(head))
+	artifact := c.s.spillCompactionHead(renderMessages(head))
 
 	// renderMessages leaves system messages out of the summary, so they are
 	// kept as they are: dropping them would lose the system prompt.
@@ -174,10 +198,11 @@ func (c *turnCompactor) compact(msgs, out []openai.ChatCompletionMessage, base, 
 			replacement = append(replacement, m)
 		}
 	}
-	replacement = append(replacement, summaryMessage(summary, artifactURI))
+	replacement = append(replacement, summaryMessage(summary, artifact))
 
 	covered := base + len(head) - repl
 	c.covered, c.last, c.replacement = covered, msgs[covered-1], replacement
+	c.plain = summaryMessage(summary, "")
 
 	compacted := append(append([]openai.ChatCompletionMessage(nil), replacement...), tail...)
 	// The live figure measured the history that was just replaced. Unlike
