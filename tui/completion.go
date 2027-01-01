@@ -46,6 +46,7 @@ func buildCompItems(cmds []types.CommandConfig, skills []types.Skill, agents []t
 		// contribute one entry per name below, which completes to a usable line,
 		// where a bare "/skill " would complete to a usage error.
 		compItem{Cat: compBuiltin, Name: theme.CompAttachName, Desc: theme.CompAttachDesc, Insert: "/" + theme.CompAttachName + " "},
+		compItem{Cat: compBuiltin, Name: theme.CompSandboxName, Desc: theme.CompSandboxDesc, Insert: "/" + theme.CompSandboxName + " "},
 		compItem{Cat: compBuiltin, Name: theme.CompYoloName, Desc: theme.CompYoloDesc, Insert: "/" + theme.CompYoloName + " "},
 		compItem{Cat: compBuiltin, Name: theme.CompApproveName, Desc: theme.CompApproveDesc, Insert: "/" + theme.CompApproveName + " "},
 		compItem{Cat: compBuiltin, Name: theme.CompClassifierName, Desc: theme.CompClassifierDesc, Insert: "/" + theme.CompClassifierName + " "},

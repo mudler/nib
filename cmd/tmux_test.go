@@ -136,3 +136,9 @@ func TestTmuxInnerCommandOmitsAnEmptyTraceDir(t *testing.T) {
 		t.Fatalf("an empty trace dir still emitted the flag: %s", got)
 	}
 }
+
+func TestTmuxForwardsSandbox(t *testing.T) {
+	if got := tmuxInnerCommand("nib", "nib", "50%", "", "out", "chan", "read-only"); !strings.Contains(got, " --sandbox 'read-only' ") {
+		t.Fatal(got)
+	}
+}

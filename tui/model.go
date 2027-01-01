@@ -2674,6 +2674,9 @@ func (m *Model) dispatchResolvedDelivery(input string, delivery chat.InputDelive
 			m.openProviderPicker(pickerClassifier)
 		}
 		return nil
+	case slash.KindSandbox:
+		m.appendMessage(ChatMessage{Role: "agent", Content: m.shellJobs.SandboxStatus(action.Sandbox)})
+		return nil
 	case slash.KindYolo:
 		on := !m.session.AutoApprove()
 		if action.YoloOn != nil {

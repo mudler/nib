@@ -694,6 +694,9 @@ func RunCLI(ctx context.Context, cfg types.Config, streams Streams, shellJobs *w
 					fmt.Fprintln(out, theme.Subtle.Render(fmt.Sprintf("cleared %d staged attachment(s)", n)))
 				}
 				continue
+			case slash.KindSandbox:
+				fmt.Fprintln(out, theme.Subtle.Render(shellJobs.SandboxStatus(action.Sandbox)))
+				continue
 			case slash.KindYolo:
 				// A session-wide flag, same as the TUI's: works perfectly well
 				// outside a picker or popup, so it gets a real case rather than

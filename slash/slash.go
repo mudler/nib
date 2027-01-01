@@ -11,8 +11,9 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/mudler/nib/theme"
 	"github.com/mudler/nib/plugin/claudeplugin"
+	"github.com/mudler/nib/sandbox"
+	"github.com/mudler/nib/theme"
 	"github.com/mudler/nib/types"
 )
 
@@ -28,6 +29,7 @@ const (
 	cmdModels      = "models"
 	cmdModel       = "model"
 	cmdLoop        = "loop"
+	cmdSandbox     = "sandbox"
 	cmdYolo        = "yolo"
 	cmdApprove     = "approve"
 	cmdClassifier  = "classifier"
@@ -99,6 +101,7 @@ const (
 	KindApprove                  // set the approval mode (Mode), or show it when Mode is empty
 	KindClassifier               // set the classifier (Endpoint, Model), turn it off, or pick one
 	KindHelp                     // list the keys and the commands
+	KindSandbox                  // show or change the Bash sandbox
 )
 
 // AttachOp enumerates the /attach sub-operations.
@@ -112,13 +115,14 @@ const (
 
 // Action is the resolved result of a submitted input line.
 type Action struct {
-	Kind   Kind
-	Text   string             // for KindSend: the message to send
-	Skill  string             // for KindLoadSkill: the skill name
-	Err    string             // for KindError
-	Model  string             // for KindModelSet: the model to switch to
-	YoloOn *bool              // for KindYolo: nil = toggle, non-nil = set explicitly (on/off)
-	Mode   types.ApprovalMode // for KindApprove: the approval mode, empty = show the current one
+	Kind    Kind
+	Text    string             // for KindSend: the message to send
+	Skill   string             // for KindLoadSkill: the skill name
+	Err     string             // for KindError
+	Model   string             // for KindModelSet: the model to switch to
+	Sandbox string             // for KindSandbox, empty queries the session
+	YoloOn  *bool              // for KindYolo: nil = toggle, non-nil = set explicitly (on/off)
+	Mode    types.ApprovalMode // for KindApprove: the approval mode, empty = show the current one
 	// ClassifierOff is /classifier off. KindClassifier also uses Endpoint
 	// and Model; both empty opens the picker.
 	ClassifierOff bool
@@ -239,6 +243,12 @@ func Resolve(input string, cmds []types.CommandConfig, skills []types.Skill, age
 		return Action{Kind: KindModelSet, Model: name}
 	case cmdLoop:
 		return resolveLoop(rest)
+	case cmdSandbox:
+		mode := strings.TrimSpace(rest)
+		if _, err := sandbox.Parse(mode); mode != "" && err != nil {
+			return Action{Kind: KindError, Err: "usage: /sandbox [read-only|workspace-write|full]"}
+		}
+		return Action{Kind: KindSandbox, Sandbox: mode}
 	case cmdYolo:
 		switch strings.ToLower(strings.TrimSpace(rest)) {
 		case "":

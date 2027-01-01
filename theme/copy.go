@@ -165,7 +165,7 @@ const (
 	// CLIHelp is cmd/cli.go's help() output — the CLI's own command list, kept
 	// separate from the TUI's slash-completion popup. /yolo works in CLI mode
 	// (cmd/cli.go's KindYolo case) and belongs here alongside exit/clear/help.
-	CLIHelp = "commands:  exit  ·  clear  ·  help  ·  /yolo  ·  /approve  ·  /classifier  ·  /about"
+	CLIHelp = "commands:  exit  ·  clear  ·  help  ·  /sandbox  ·  /yolo  ·  /approve  ·  /classifier  ·  /about"
 
 	// CLINotAvailable is the CLI dispatch loop's catch-all for a resolved
 	// slash.Action whose Kind has no explicit case there — a %s format string
@@ -291,6 +291,8 @@ const (
 	CompModelsDesc     = "list the current provider's models"
 	CompAttachName     = "attach"
 	CompAttachDesc     = "stage a file for the next message"
+	CompSandboxName    = "sandbox"
+	CompSandboxDesc    = "show or set Bash access (read-only, workspace-write, full)"
 	CompYoloName       = "yolo"
 	CompYoloDesc       = "toggle (or on/off) auto-approve every tool call"
 	CompApproveName    = "approve"

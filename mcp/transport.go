@@ -28,6 +28,11 @@ func StartTransports(ctx context.Context, cfg types.Config, shellJobs *ShellJobs
 	if shellJobs == nil {
 		shellJobs = NewShellJobsInDir(cfg.WorkingDir)
 	}
+	if cfg.Sandbox != "" {
+		if err := shellJobs.SetSandbox(cfg.Sandbox); err != nil {
+			return nil, err
+		}
+	}
 	if limits == nil {
 		limits = NewOutputLimitsPolicy(cfg.ToolOutputLimits)
 	}

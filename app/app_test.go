@@ -277,3 +277,12 @@ func TestOptionsOverridesReachTheConfigLoad(t *testing.T) {
 		t.Fatalf("Options.Overrides never reached the config load: %q", errOut.String())
 	}
 }
+
+func TestSandboxRejectsInvalidFlag(t *testing.T) {
+	for _, arg := range []string{"--sandbox=", "--sandbox=bogus"} {
+		var out bytes.Buffer
+		if code := run(Options{Args: []string{arg}, Stdout: &out, Stderr: &out}); code != 2 {
+			t.Fatalf("%s: got %d, want 2", arg, code)
+		}
+	}
+}

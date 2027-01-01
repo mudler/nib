@@ -21,8 +21,8 @@ func sampleRegistries() ([]types.CommandConfig, []types.Skill, []types.AgentType
 func TestBuildAndFilter(t *testing.T) {
 	cmds, skills, agents := sampleRegistries()
 	items := buildCompItems(cmds, skills, agents)
-	if len(items) != 19 {
-		t.Fatalf("want 19 items, got %d", len(items))
+	if len(items) != 20 {
+		t.Fatalf("want 20 items, got %d", len(items))
 	}
 	got := filterComp(items, "rev")
 	if len(got) != 2 {
@@ -30,6 +30,9 @@ func TestBuildAndFilter(t *testing.T) {
 	}
 	if got := filterComp(items, "loop"); len(got) != 1 || got[0].Insert != "/loop " {
 		t.Fatalf("filter 'loop' should surface the builtin, got %+v", got)
+	}
+	if got := filterComp(items, "sandbox"); len(got) != 1 || got[0].Insert != "/sandbox " {
+		t.Fatalf("sandbox completion: %+v", got)
 	}
 	if got := filterComp(items, "yolo"); len(got) != 1 || got[0].Insert != "/yolo " {
 		t.Fatalf("filter 'yolo' should surface the builtin, got %+v", got)

@@ -76,7 +76,7 @@ func (m *Model) queueDeleteSel() string {
 func runsAtOnce(a slash.Action) bool {
 	switch a.Kind {
 	case slash.KindError, slash.KindHelp, slash.KindAbout,
-		slash.KindYolo, slash.KindApprove, slash.KindSettings,
+		slash.KindSandbox, slash.KindYolo, slash.KindApprove, slash.KindSettings,
 		slash.KindModelList, slash.KindAttach,
 		slash.KindLoopList, slash.KindLoopStop,
 		slash.KindGoalShow, slash.KindGoalClear:
