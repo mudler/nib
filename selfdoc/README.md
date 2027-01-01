@@ -1959,13 +1959,14 @@ A program that calls `chat.NewSession` with only its own tool servers has no
 such `read`, so the session serves two tools itself:
 
 - `read_artifact` returns an artifact in numbered lines, one page at a time.
-  `offset`, `limit` and `column` select the page. The tool output budget
-  (`tool_output_limits.budget`) sets its size.
+  `offset`, `limit` and `column` select the page. Its size is the tool output
+  budget (`tool_output_limits.budget`), at most an eighth of the context window.
 - `search_artifacts` searches every artifact with a regular expression.
 
 The model gets them once the session has an artifact: after the first
 compaction, or from the start when `InitialArtifacts` restores some. Until
-then, requests are the same as without them. If you set `BuiltinTools`, name
+then, requests are the same as without them. A model with a context window
+below 8192 tokens does not get them. If you set `BuiltinTools`, name
 both tools in it. The summary names only tools that the model has, and leaves
 the path out when none of them can read it. A tool of the same name from your
 own or a configured MCP server replaces nib's.

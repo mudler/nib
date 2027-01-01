@@ -49,6 +49,34 @@ func (s *Session) isReadOnly(req ToolCallRequest) bool {
 	return s.servesArtifactTool(req.Name) || IsReadOnly(req.Name, req.Arguments, s.readOnlyCommands)
 }
 
+// minArtifactWindow is the smallest context window, in tokens, in which the
+// artifact tools are offered. Their schemas take about 300 tokens of every
+// request. In a small window that can leave no room for the reply, and then
+// every turn after the first compaction fails.
+const minArtifactWindow = 8192
+
+// roomForArtifactTools reports whether the model's window is large enough for
+// the artifact tools, or not known.
+func (s *Session) roomForArtifactTools() bool {
+	w := s.contextWindow()
+	return w <= 0 || w >= minArtifactWindow
+}
+
+// artifactPageBudget is the size in bytes of one result of the artifact tools:
+// the tool output budget, but at most an eighth of the context window.
+func (s *Session) artifactPageBudget() int {
+	budget := wizmcp.ResolveOutputLimits(s.outputLimitsConfig()).Budget
+	if w := s.contextWindow(); w > 0 {
+		budget = min(budget, w/8*4) // four bytes per token
+	}
+	return budget
+}
+
+// offersArtifactTool is servesArtifactTool for the current model.
+func (s *Session) offersArtifactTool(name string) bool {
+	return s.servesArtifactTool(name) && s.roomForArtifactTools()
+}
+
 // startArtifactServer connects the server of the artifact tools this session
 // serves, if any. The server lists them only while the store has content, and
 // cogito lists tools before every request. So a chat that never compacts sends
@@ -57,7 +85,8 @@ func (s *Session) isReadOnly(req ToolCallRequest) bool {
 func (s *Session) startArtifactServer() {
 	opts := wizmcp.ArtifactServerOptions{
 		Store:  s.ArtifactStore,
-		Limits: s.outputLimitsConfig,
+		Offer:  s.roomForArtifactTools,
+		Budget: s.artifactPageBudget,
 		Read:   s.servesArtifactTool(wizmcp.ReadArtifactTool),
 		Search: s.servesArtifactTool(wizmcp.SearchArtifactsTool),
 	}
@@ -104,10 +133,10 @@ func (s *Session) artifactPointer(uri string) string {
 	switch {
 	case s.readsArtifactsAsFiles():
 		reader = "read"
-	case s.servesArtifactTool(wizmcp.ReadArtifactTool):
+	case s.offersArtifactTool(wizmcp.ReadArtifactTool):
 		reader = wizmcp.ReadArtifactTool
 	}
-	search := s.servesArtifactTool(wizmcp.SearchArtifactsTool) ||
+	search := s.offersArtifactTool(wizmcp.SearchArtifactsTool) ||
 		(s.filesystem != nil && s.toolEnabled(wizmcp.SearchArtifactsTool))
 
 	page := "use the " + reader + " tool with this path to page through it"

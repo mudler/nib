@@ -224,6 +224,22 @@ func TestArtifactToolsFollowTheAllowlist(t *testing.T) {
 	}
 }
 
+// In a window too small for two more tools, the session goes on without them
+// and the note does not mention them.
+func TestArtifactToolsNeedRoomInTheWindow(t *testing.T) {
+	s, b := artifactSession(t, func(c *types.Config) {
+		c.BuiltinTools = []string{"read_artifact", "search_artifacts"}
+		c.Compaction.MaxContextTokens = 4096
+	})
+	if note := compacted(t, s); strings.Contains(note, "artifact") {
+		t.Errorf("note = %q", note)
+	}
+	sendAll(t, s, "go on")
+	if got := artifactTools(b.last()); len(got) != 0 {
+		t.Errorf("offered %v", got)
+	}
+}
+
 // A session with nib's own filesystem server keeps its read and
 // search_artifacts, and is offered nothing twice.
 func TestFilesystemServerKeepsServingArtifacts(t *testing.T) {

@@ -8,8 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/mudler/nib/types"
 )
 
 // The tools that read a session's artifact store.
@@ -19,7 +17,7 @@ const (
 )
 
 // minArtifactPage is the smallest page read_artifact returns, whatever the
-// configured output budget, so that paging always moves forward.
+// budget, so that paging always moves forward.
 const minArtifactPage = 256
 
 // searchExcerpt is how many bytes search_artifacts keeps on each side of a
@@ -31,9 +29,12 @@ type ArtifactServerOptions struct {
 	// Store returns the store to serve. It is asked on every request, because
 	// a session can switch to another store after the server started.
 	Store func() *ArtifactStore
-	// Limits returns the tool-output limits. Only the byte budget applies: a
-	// result is paged, never elided.
-	Limits func() types.ToolOutputLimitsConfig
+	// Offer reports whether to list the tools at all. The server asks it on
+	// every listing, and lists nothing while the store is empty either way.
+	Offer func() bool
+	// Budget returns the size of one result in bytes. A longer artifact is
+	// paged, never elided.
+	Budget func() int
 	// Read and Search select the tools to serve.
 	Read, Search bool
 }
@@ -42,8 +43,6 @@ type artifactServer struct{ opts ArtifactServerOptions }
 
 // StartArtifactMCPServer serves an artifact store on its own, for a session
 // that has no filesystem server whose read tool can open artifact://N.
-//
-// The server lists no tools while the store is empty.
 func StartArtifactMCPServer(ctx context.Context, transport mcp.Transport, opts ArtifactServerOptions) error {
 	server := mcp.NewServer(&mcp.Implementation{Name: "artifacts", Version: "v1.0.0"}, nil)
 	a := &artifactServer{opts: opts}
@@ -51,23 +50,23 @@ func StartArtifactMCPServer(ctx context.Context, transport mcp.Transport, opts A
 	if opts.Read {
 		mcp.AddTool(server, &mcp.Tool{
 			Name: ReadArtifactTool,
-			Description: "Read text that was saved under an artifact://N path, such as the full conversation from before a compaction. " +
-				"Use it for every artifact://N path, also where a note tells you to use the read tool. " +
-				"Returns numbered lines, one page at a time, and says how to get the next page.",
+			Description: "Read text saved under an artifact://N path, such as the conversation from before a compaction. " +
+				"Use it for every artifact://N path, also where a note says to use the read tool. " +
+				"Returns numbered lines, and says how to get the next page.",
 		}, a.read)
 	}
 	if opts.Search {
 		mcp.AddTool(server, &mcp.Tool{
 			Name: SearchArtifactsTool,
-			Description: "Search the text saved under artifact://N paths, such as the full conversation from before a compaction. " +
-				"Accepts a regex pattern (case-insensitive). Returns matching lines with 3 lines of context before and after, artifact paths, and line numbers.",
+			Description: "Search the text saved under artifact://N paths, such as the conversation from before a compaction. " +
+				"Returns matching lines with their context, artifact path and line number.",
 		}, a.search)
 	}
 
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method == "tools/list" {
-				if st := opts.Store(); st == nil || st.Count() == 0 {
+				if st := opts.Store(); st == nil || st.Count() == 0 || !opts.Offer() {
 					return &mcp.ListToolsResult{Tools: []*mcp.Tool{}}, nil
 				}
 			}
@@ -79,7 +78,7 @@ func StartArtifactMCPServer(ctx context.Context, transport mcp.Transport, opts A
 
 // budget is the size of one result in bytes.
 func (a *artifactServer) budget() int {
-	return max(ResolveOutputLimits(a.opts.Limits()).Budget, minArtifactPage)
+	return max(a.opts.Budget(), minArtifactPage)
 }
 
 type readArtifactInput struct {

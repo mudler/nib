@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/mudler/nib/mcp"
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -36,6 +37,7 @@ func TestBasicCompactRendersHeadAndKeepsTail(t *testing.T) {
 	llm := &fakeSummaryLLM{reply: "SUMMARY-TEXT"}
 	s := newCompactTestSession(llm, 3, frag, frag)
 	s.artifacts = mcp.NewArtifactStore()
+	s.filesystem = &sdkmcp.ClientSession{} // its read tool opens the artifact
 
 	if err := s.basicCompact(context.Background()); err != nil {
 		t.Fatalf("basicCompact: %v", err)
