@@ -631,10 +631,10 @@ func (s *Session) compactHistoryKeep(ctx context.Context, keep int) (before, aft
 	if len(head) == 0 {
 		return before, before, nil // nothing to compact
 	}
-	artifactURI := s.spillCompactionHead(renderMessages(view(head)))
+	artifact := s.spillCompactionHead(renderMessages(view(head)))
 
 	// Build the new state up front; swap only after success (atomic).
-	newFragMsgs := append([]openai.ChatCompletionMessage{summaryMessage(summary, artifactURI)}, tail...)
+	newFragMsgs := append([]openai.ChatCompletionMessage{summaryMessage(summary, artifact)}, tail...)
 
 	s.historyMu.Lock()
 	newMessages := compactedDisplay(s.messages, tail)
@@ -880,9 +880,9 @@ func (s *Session) rollingCover(ctx context.Context, head []openai.ChatCompletion
 }
 
 // spillCompactionHead saves the rendered head a summary stands for as an
-// artifact, so nothing is lost to the lossy summary, and returns its URI ("" when
-// spilling is off or there is no store). The model can page through it with
-// the read tool (artifact://N) or search it with search_artifacts.
+// artifact, so nothing is lost to the lossy summary. It returns the artifact's
+// URI with how to read it (see artifactPointer), or "" when spilling is off,
+// there is no store, or the session offers no tool that reads it.
 func (s *Session) spillCompactionHead(pieces []summaryPiece) string {
 	if s.compactionConfig().DisableArtifactSpill || s.artifacts == nil {
 		return ""
@@ -894,7 +894,7 @@ func (s *Session) spillCompactionHead(pieces []summaryPiece) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	return s.artifacts.Save("compaction", b.String())
+	return s.artifactPointer(s.artifacts.Save("compaction", b.String()))
 }
 
 // summarize sends one summary request for pieces, fitted into limit byte/4
@@ -1020,12 +1020,11 @@ func (s *Session) compactionProgress() func(reasoned, written int) {
 // continuing, so the compaction boundary does not silently drop context.
 // The memory tool reference nudges the model to persist durable facts
 // (paths, decisions, gotchas) that the lossy summary may not preserve.
-func summaryMessage(summary, artifactURI string) openai.ChatCompletionMessage {
+func summaryMessage(summary, artifact string) openai.ChatCompletionMessage {
 	content := "[Earlier conversation compacted. Review the summary below and continue from where you left off. " +
 		"If the summary contains important context that should persist across sessions, save it to memory now before it is lost.]\n\n" + summary
-	if artifactURI != "" {
-		content += "\n\nFull conversation before compaction is available at " + artifactURI +
-			" — use the read tool with this path to page through it, or use search_artifacts to search for specific content."
+	if artifact != "" {
+		content += "\n\nFull conversation before compaction is available at " + artifact + "."
 	}
 	return openai.ChatCompletionMessage{
 		Role:    "user",

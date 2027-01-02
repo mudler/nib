@@ -42,6 +42,8 @@ var toolFormatters = map[string]func(map[string]any) string{
 	"edit":             fmtEdit,
 	"glob":             func(a map[string]any) string { return "glob " + argStr(a, "pat") + " in " + argStrOr(a, "path", ".") },
 	"grep":             func(a map[string]any) string { return "grep /" + argStr(a, "pat") + "/ in " + argStrOr(a, "path", ".") },
+	"read_artifact":    func(a map[string]any) string { return "read " + argStr(a, "path") },
+	"search_artifacts": func(a map[string]any) string { return "search artifacts for /" + argStr(a, "pattern") + "/" },
 	"load_skill":       func(a map[string]any) string { return "load skill " + argStr(a, "name") },
 	"ask_user":         func(a map[string]any) string { return "ask: " + argStr(a, "question") },
 	"agent_logs":       func(a map[string]any) string { return "agent logs " + argStr(a, "agent_id") },

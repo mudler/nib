@@ -114,6 +114,9 @@ func (s *Session) namedClients() ([]string, []*mcp.ClientSession) {
 	for _, name := range slices.Sorted(maps.Keys(s.cfgClients)) {
 		names, clients = append(names, name), append(clients, s.cfgClients[name])
 	}
+	if s.artifactClient != nil {
+		names, clients = append(names, "artifacts"), append(clients, s.artifactClient)
+	}
 	return names, clients
 }
 

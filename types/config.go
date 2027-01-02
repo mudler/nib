@@ -419,6 +419,10 @@ type Config struct {
 	// tools from user-configured MCP servers (mcp_servers:) — those are
 	// always exposed, since restricting them would defeat the point of
 	// configuring the server. See chat.Session's MCP tool filter.
+	//
+	// A program that embeds nib without its filesystem server names
+	// read_artifact and search_artifacts here, so that the model can read
+	// what a compaction saved.
 	BuiltinTools []string `yaml:"builtin_tools,omitempty"`
 	// ReadOnlyCommands extends the built-in set of bash commands treated as
 	// read-only (auto-approved in the default "prompt" mode). An entry with a

@@ -138,6 +138,12 @@ type SearchResult struct {
 // Each result includes 3 lines of context before and after the matching line.
 // Results are capped at 50 matches.
 func (s *ArtifactStore) Search(pattern string) ([]SearchResult, error) {
+	return s.search(pattern, func(line string, _ []int) string { return line })
+}
+
+// search is Search with show, which renders each line of a snippet. show gets
+// the byte range of the match in the matching line, and nil for a context line.
+func (s *ArtifactStore) search(pattern string, show func(line string, match []int) string) ([]SearchResult, error) {
 	re, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
 		return nil, err
@@ -164,7 +170,8 @@ func (s *ArtifactStore) Search(pattern string) ([]SearchResult, error) {
 			if len(results) >= 50 {
 				break
 			}
-			if !re.MatchString(line) {
+			match := re.FindStringIndex(line)
+			if match == nil {
 				continue
 			}
 			lineNum := idx + 1 // 1-indexed
@@ -182,9 +189,9 @@ func (s *ArtifactStore) Search(pattern string) ([]SearchResult, error) {
 			for j := startCtx; j <= endCtx; j++ {
 				n := j + 1 // 1-indexed
 				if j == idx {
-					fmt.Fprintf(&b, "%d> %s\n", n, lines[j])
+					fmt.Fprintf(&b, "%d> %s\n", n, show(lines[j], match))
 				} else {
-					fmt.Fprintf(&b, "%d| %s\n", n, lines[j])
+					fmt.Fprintf(&b, "%d| %s\n", n, show(lines[j], nil))
 				}
 			}
 

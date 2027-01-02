@@ -223,8 +223,8 @@ func (s *Session) hardTruncate(cfg types.CompactionConfig, budget int) error {
 	}
 
 	marker := truncatedMarker
-	if uri := s.spillCompactionHead(renderMessages(msgs)); uri != "" {
-		marker += " Use " + uri + " to page through the full history."
+	if artifact := s.spillCompactionHead(renderMessages(msgs)); artifact != "" {
+		marker += " Full history available at " + artifact + "."
 	}
 
 	var lastErr error = fmt.Errorf("%w: nothing to truncate", ErrCompactionNoOp)

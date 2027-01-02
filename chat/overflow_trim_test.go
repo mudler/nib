@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/mudler/nib/mcp"
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -168,6 +169,7 @@ func TestIterativeTrimHardTruncates(t *testing.T) {
 	llm := &fakeSummaryLLM{err: errors.New("backend down")}
 	s := newCompactTestSession(llm, 2, frag, frag)
 	s.artifacts = mcp.NewArtifactStore()
+	s.filesystem = &sdkmcp.ClientSession{} // its read tool opens the artifact
 
 	if err := s.iterativeTrim(context.Background()); err != nil {
 		t.Fatalf("iterativeTrim: %v", err)
