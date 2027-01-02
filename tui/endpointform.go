@@ -24,6 +24,7 @@ var endpointTemplates = []endpointTemplate{
 	{name: "OpenAI", provider: "openai", baseURL: "https://api.openai.com/v1"},
 	{name: "OpenAI Responses", provider: "openai-responses", baseURL: "https://api.openai.com/v1"},
 	{name: "OpenRouter", provider: "openai", baseURL: "https://openrouter.ai/api/v1"},
+	{name: "TrustedRouter", provider: "openai", baseURL: "https://api.trustedrouter.com/v1"},
 	{name: "LocalAI", provider: "openai", baseURL: "http://localhost:8080/v1"},
 	{name: "Ollama", provider: "ollama", baseURL: "http://localhost:11434"},
 	{name: "Custom", provider: "", baseURL: ""},

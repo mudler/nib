@@ -224,6 +224,7 @@ var providerOrder = []string{
 	"alibaba-token-plan",
 	// Additional OpenAI-compatible providers
 	"requesty",
+	"trustedrouter",
 	"regolo",
 	"tensorx",
 	"hyperbolic",
@@ -822,6 +823,14 @@ var registry = map[string]Definition{
 		Protocol:  ProtocolOpenAICompletions,
 		BaseURL:   "https://router.requesty.ai/v1",
 		EnvVar:    "REQUESTY_API_KEY",
+		LoginKind: LoginAPIKey,
+	},
+	"trustedrouter": {
+		ID:        "trustedrouter",
+		Name:      "TrustedRouter",
+		Protocol:  ProtocolOpenAICompletions,
+		BaseURL:   "https://api.trustedrouter.com/v1",
+		EnvVar:    "TRUSTEDROUTER_API_KEY",
 		LoginKind: LoginAPIKey,
 	},
 	"regolo": {

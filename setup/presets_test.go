@@ -4,8 +4,8 @@ import "testing"
 
 func TestPresets(t *testing.T) {
 	ps := Presets()
-	if len(ps) != 13 {
-		t.Fatalf("want 13 presets, got %d", len(ps))
+	if len(ps) != 14 {
+		t.Fatalf("want 14 presets, got %d", len(ps))
 	}
 
 	seen := map[string]bool{}
