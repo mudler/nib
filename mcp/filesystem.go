@@ -79,7 +79,7 @@ func (f *fileSystem) read(ctx context.Context, req *mcp.CallToolRequest, input r
 	readFileOutput,
 	error,
 ) {
-	// artifact://N paths serve spilled tool output from the in-memory store.
+	// artifact://N paths serve spilled tool output from the session store.
 	if id, ok := ParseArtifactURI(input.Path); ok {
 		return f.readArtifact(ctx, req, input, id)
 	}
@@ -280,7 +280,10 @@ func (f *fileSystem) grep(ctx context.Context, req *mcp.CallToolRequest, input g
 	error,
 ) {
 	input.Path = f.resolve(input.Path)
-	return grepFiles(ctx, req, input)
+	if f.limits == nil {
+		return grepFiles(ctx, req, input)
+	}
+	return grepWithStore(ctx, input, f.limits.Resolved(), f.artifacts)
 }
 
 // Input type for glob operation
@@ -305,6 +308,7 @@ type grepFilesInput struct {
 
 // Output type for grep operation
 type grepFilesOutput struct {
+	Spill   string   `json:"spill,omitempty" jsonschema:"how to read all matches when capped"`
 	Matches []string `json:"matches" jsonschema:"list of matches in format 'filepath:line_number:content'"`
 	Count   int      `json:"count" jsonschema:"number of matches found"`
 	Success bool     `json:"success" jsonschema:"whether operation was successful"`
@@ -613,36 +617,27 @@ const binarySniffLen = 8000
 // searchFileForPattern searches a text file for regex pattern matches. A
 // binary file (weights, fixtures, objects) has no lines worth matching and
 // can be gigabytes, so it is skipped.
-func searchFileForPattern(path string, re *regexp.Regexp, maxMatches int) []string {
-	matches := []string{}
-
+func searchFileForPattern(ctx context.Context, path string, re *regexp.Regexp, visit func(string) bool) bool {
 	file, err := os.Open(path)
 	if err != nil {
-		return matches // Skip files that can't be opened
+		return true
 	}
 	defer file.Close()
-
-	reader := bufio.NewReader(file)
+	reader := bufio.NewReaderSize(file, binarySniffLen)
 	if head, _ := reader.Peek(binarySniffLen); bytes.IndexByte(head, 0) >= 0 {
-		return matches
+		return true
 	}
-
 	scanner := bufio.NewScanner(reader)
-	lineNum := 1
-	for scanner.Scan() {
-		if len(matches) >= maxMatches {
-			break
+	for lineNum := 1; scanner.Scan(); lineNum++ {
+		if ctx.Err() != nil {
+			return false
 		}
-
 		line := scanner.Text()
-		if re.MatchString(line) {
-			match := fmt.Sprintf("%s:%d:%s", path, lineNum, strings.TrimSpace(line))
-			matches = append(matches, match)
+		if re.MatchString(line) && !visit(fmt.Sprintf("%s:%d:%s", path, lineNum, strings.TrimSpace(line))) {
+			return false
 		}
-		lineNum++
 	}
-
-	return matches
+	return true
 }
 
 // grepSkipDirs are directories grep does not enter: VCS metadata and
@@ -693,6 +688,10 @@ func grepFiles(ctx context.Context, req *mcp.CallToolRequest, input grepFilesInp
 	grepFilesOutput,
 	error,
 ) {
+	return grepWithStore(ctx, input, OutputLimits{Disabled: true}, nil)
+}
+
+func grepWithStore(ctx context.Context, input grepFilesInput, limits OutputLimits, store *ArtifactStore) (*mcp.CallToolResult, grepFilesOutput, error) {
 	// Compile regex
 	re, err := regexp.Compile(input.Pat)
 	if err != nil {
@@ -711,10 +710,41 @@ func grepFiles(ctx context.Context, req *mcp.CallToolRequest, input grepFilesInp
 	matches := []string{}
 	const maxMatches = 50
 
+	var spill spillStream
+	if !limits.Disabled && limits.ArtifactSpillThreshold > 0 {
+		spill.store = store
+	}
+	used := 0
+	visit := func(match string) bool {
+		if spill.file == nil && len(matches) < maxMatches && (limits.Disabled || used+len(match) <= limits.Budget) {
+			matches = append(matches, match)
+			used += len(match) + 1
+			return len(matches) < maxMatches || spill.store != nil
+		}
+		if spill.store == nil {
+			return false
+		}
+		if spill.file == nil {
+			for _, prev := range matches {
+				spill.write([]byte(prev + "\n"))
+			}
+		}
+		spill.write([]byte(match + "\n"))
+		return spill.err == nil
+	}
 	err = grepCandidates(ctx, basePath, func(path string) bool {
-		matches = append(matches, searchFileForPattern(path, re, maxMatches-len(matches))...)
-		return len(matches) < maxMatches
+		if spill.file != nil && path == spill.file.Name() {
+			return true
+		}
+		return searchFileForPattern(ctx, path, re, visit)
 	})
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		limits.Disabled = true
+	}
+	notice := spill.finish("grep", limits)
 
 	if err != nil {
 		return nil, grepFilesOutput{
@@ -725,6 +755,7 @@ func grepFiles(ctx context.Context, req *mcp.CallToolRequest, input grepFilesInp
 	}
 
 	return nil, grepFilesOutput{
+		Spill:   notice,
 		Matches: matches,
 		Count:   len(matches),
 		Success: true,

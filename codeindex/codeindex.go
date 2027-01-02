@@ -2,6 +2,7 @@ package codeindex
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -163,7 +164,20 @@ func Index(path string) (string, error) {
 	return formatEntries(entries, hasError), nil
 }
 
+// Outlines parses once and returns the compact index and the full outline.
+func Outlines(path string) (string, string, error) {
+	entries, parseError, err := Entries(path)
+	if err != nil {
+		return "", "", err
+	}
+	return formatEntries(entries, parseError), renderEntries(entries, parseError, math.MaxInt, math.MaxInt), nil
+}
+
 func formatEntries(entries []Entry, hasError bool) string {
+	return renderEntries(entries, hasError, maxDetailLen, maxFields)
+}
+
+func renderEntries(entries []Entry, hasError bool, maxDetailLen, maxFields int) string {
 	sort.SliceStable(entries, func(i, j int) bool {
 		return entries[i].StartLine < entries[j].StartLine
 	})

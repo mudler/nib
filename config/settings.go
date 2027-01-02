@@ -97,7 +97,7 @@ var settingDocs = map[string]string{
 	"tool_output_limits.budget":                   "max bytes of tool output returned inline (0 = 16 KB)",
 	"tool_output_limits.head_budget":              "bytes of head kept when truncating (0 = 4 KB)",
 	"tool_output_limits.max_line_length":          "truncate lines longer than this (0 = 2000 chars)",
-	"tool_output_limits.artifact_spill_threshold": "save full output as artifact above this (0 = 64 KB, -1 = off)",
+	"tool_output_limits.artifact_spill_threshold": "save full output as artifact above this (0 = any capped output, -1 = off)",
 	"prompt_injection_protection.enabled":         "track and screen untrusted external data",
 	"browser.enabled":                             "enable the browser automation tools",
 	"browser.allow_private_urls":                  "let the browser reach localhost and private networks",
