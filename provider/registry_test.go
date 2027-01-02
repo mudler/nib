@@ -27,3 +27,16 @@ func TestAnthropicAPIKeyIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestMartLLMDefinition(t *testing.T) {
+	d, ok := Get("martllm")
+	if !ok {
+		t.Fatal("missing martllm provider")
+	}
+	if d.ID != "martllm" || d.Name != "MartLLM" || d.Protocol != ProtocolOpenAICompletions || d.BaseURL != "https://api.martllm.com/v1" || d.EnvVar != "MARTLLM_API_KEY" || d.LoginKind != LoginAPIKey {
+		t.Fatalf("incorrect definition: %+v", d)
+	}
+	if d.ClientID != "" || d.TokenURL != "" || d.AuthorizeURL != "" {
+		t.Fatal("API-key entry has OAuth settings")
+	}
+}

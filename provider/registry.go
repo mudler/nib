@@ -191,6 +191,7 @@ var providerOrder = []string{
 	"aimlapi",
 	"sakana",
 	"nanogpt",
+	"martllm",
 	"gmi-cloud",
 	"minimax",
 	"minimax-code",
@@ -342,7 +343,7 @@ var registry = map[string]Definition{
 		// DeviceURL enables `nib login google-gemini-cli --device` (RFC 8628).
 		// Google's OAuth provider supports the device-code grant, which avoids
 		// the localhost callback entirely — ideal for SSH sessions.
-		DeviceURL:         "https://oauth2.googleapis.com/device/code",
+		DeviceURL: "https://oauth2.googleapis.com/device/code",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/cloud-platform",
 			"https://www.googleapis.com/auth/userinfo.email",
@@ -372,7 +373,7 @@ var registry = map[string]Definition{
 		TokenURL:          "https://oauth2.googleapis.com/token",
 		TokenBodyFormat:   "form",
 		// DeviceURL enables `nib login google-antigravity --device` (RFC 8628).
-		DeviceURL:         "https://oauth2.googleapis.com/device/code",
+		DeviceURL: "https://oauth2.googleapis.com/device/code",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/cloud-platform",
 			"https://www.googleapis.com/auth/userinfo.email",
@@ -634,6 +635,14 @@ var registry = map[string]Definition{
 		Protocol:  ProtocolOpenAICompletions,
 		BaseURL:   "https://nano-gpt.com/api/v1",
 		EnvVar:    "NANOGPT_API_KEY",
+		LoginKind: LoginAPIKey,
+	},
+	"martllm": {
+		ID:        "martllm",
+		Name:      "MartLLM",
+		Protocol:  ProtocolOpenAICompletions,
+		BaseURL:   "https://api.martllm.com/v1",
+		EnvVar:    "MARTLLM_API_KEY",
 		LoginKind: LoginAPIKey,
 	},
 	"gmi-cloud": {
